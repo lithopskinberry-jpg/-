@@ -2,6 +2,21 @@
 // Firebase Realtime Database を使ったオンライン対戦
 // Host Authoritative / Guest Replay アーキテクチャ
 
+const firebaseConfig = {
+  apiKey: "AIzaSyAgq6dOapRkf9-NGL0V5Ib7X212I1P1VVE",
+  authDomain: "bouzumekuri-online.firebaseapp.com",
+  databaseURL: "https://bouzumekuri-online-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "bouzumekuri-online",
+  storageBucket: "bouzumekuri-online.firebasestorage.app",
+  messagingSenderId: "703927927532",
+  appId: "1:703927927532:web:af9c273d1064e9b5b4dbc9"
+};
+
+firebase.initializeApp(firebaseConfig);
+
+// Firebase Realtime Database を使ったオンライン対戦
+// Host Authoritative / Guest Replay アーキテクチャ
+
 // ========================================================
 // Online グローバル状態
 // ========================================================
