@@ -321,9 +321,16 @@ async function onlineReadyToStart(heroId) {
         hostStartGame(setup);
       });
     } else {
-      // Guest: Hostのstate待ちリスナー開始
-      showLobbyMessage('ゲームの開始を待っています...');
+      // Guest: リスナー開始 + 既存snapshotも即取得（Hostが先に準備完了している場合）
       guestStartListeningState();
+      // 既にsnapshotがある場合に備えて1回取得
+      const db = firebase.database();
+      db.ref(`rooms/${Online.roomId}/state`).get().then(s => {
+        const data = s.val();
+        if (data && data.snapshot) {
+          guestApplySnapshot(data.snapshot);
+        }
+      });
     }
   } catch (e) {
     console.error('[Online] onlineReadyToStart failed:', e);
