@@ -703,6 +703,7 @@ function selectMode(mode) {
   if (mode === 'ai') {
     showScreen('hero');
   } else if (mode === 'online') {
+    initOnlineMenu();
     showScreen('lobby');
   }
 }
