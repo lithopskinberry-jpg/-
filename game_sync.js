@@ -206,32 +206,34 @@ async function hostPushSnapshot() {
 function guestApplySnapshot(snap) {
   if (!snap) return;
 
-  // GuestはHostのsnapshotをそのまま適用（ローカル状態は上書き）
-  const prevPhase   = G ? G.phase   : 'main';
-  const prevSelected = G ? G.selectedCard : null;
+  const isFirstSnapshot = !G || !G.onlineMode;
 
   G = deserializeState(snap);
   G.onlineMode  = true;
   Online.myRole  = 'guest';
 
   // Guest視点ではplayer/enemyを反転して表示
-  // ※ Hostはstateをhost視点で保存 → Guestは反転適用
   const tmp   = G.player;
   G.player    = G.enemy;
   G.enemy     = tmp;
-  G.isPlayerTurn = !G.isPlayerTurn; // Hostから見た視点を反転
+  G.isPlayerTurn = !G.isPlayerTurn;
 
-  // UIフェーズはguestが維持（ターゲット選択中などを保持）
-  // ただし確認バー等はリセット
   G.selectedCard = null;
   G.phase        = 'main';
 
   Online.actionSeq = snap.seq || 0;
 
+  // 初回snapshot受信時 → ゲーム画面に遷移してマリガンを表示
+  if (isFirstSnapshot) {
+    showScreen('game');
+    G.mulliganRemain   = 3;
+    G.mulliganSelected = new Set();
+    showMulliganModal();
+    return;
+  }
+
   if (G.gameOver) {
     renderAll();
-    // 勝敗判定: Guestから見てenemyのHP<=0 = Guest勝利
-    // 既にcheckHpがHostで呼ばれているのでoverlayはrenderAll後に確認
     showGameOverFromSnapshot(snap);
     return;
   }
