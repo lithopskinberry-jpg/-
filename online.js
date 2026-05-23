@@ -1,16 +1,4 @@
 // ===== online.js (新設計) =====
-const firebaseConfig = {
-    apiKey: "AIzaSyAgq6dOapRkf9-NGL0V5Ib7X212I1P1VVE",
-    authDomain: "bouzumekuri-online.firebaseapp.com",
-    databaseURL: "https://bouzumekuri-online-default-rtdb.asia-southeast1.firebasedatabase.app",
-    projectId: "bouzumekuri-online",
-    storageBucket: "bouzumekuri-online.firebasestorage.app",
-    messagingSenderId: "703927927532",
-    appId: "1:703927927532:web:af9c273d1064e9b5b4dbc9"
-};
-
-firebase.initializeApp(firebaseConfig);
-const db = firebase.database();
 // Firebase Realtime Database を使ったオンライン対戦
 // Host Authoritative / Guest Replay アーキテクチャ
 
@@ -46,67 +34,6 @@ async function firebaseSignIn() {
     console.error('[Online] signIn failed:', e);
     throw e;
   }
-}
-
-
-// ========================================================
-// ルーム作成 (Host)
-// ========================================================
-async function createRoom() {
-  if (!Online.myUid) await firebaseSignIn();
-
-  const db    = firebase.database();
-  const ref   = db.ref('rooms').push();
-  const roomId = ref.key;
-
-  await ref.set({
-    meta: {
-      host:      Online.myUid,
-      guest:     null,
-      status:    'waiting',
-      createdAt: firebase.database.ServerValue.TIMESTAMP,
-    },
-    setup: {
-      host: { heroId: null, deckIds: null, ready: false },
-      guest: { heroId: null, deckIds: null, ready: false },
-    },
-  });
-
-  Online.roomId  = roomId;
-  Online.myRole  = 'host';
-  Online.hostUid = Online.myUid;
-
-  console.log('[Online] ルーム作成:', roomId);
-  return roomId;
-}
-
-
-// ========================================================
-// ルーム参加 (Guest)
-// ========================================================
-async function joinRoom(roomId) {
-  if (!Online.myUid) await firebaseSignIn();
-
-  const db  = firebase.database();
-  const ref = db.ref(`rooms/${roomId}/meta`);
-  const snap = await ref.get();
-  const meta = snap.val();
-
-  if (!meta) throw new Error('ルームが見つかりません');
-  if (meta.status !== 'waiting') throw new Error('このルームにはすでに参加できません');
-  if (meta.guest) throw new Error('このルームは満員です');
-
-  await ref.update({
-    guest:  Online.myUid,
-    status: 'ready',
-  });
-
-  Online.roomId  = roomId;
-  Online.myRole  = 'guest';
-  Online.hostUid = meta.host;
-  Online.guestUid = Online.myUid;
-
-  console.log('[Online] ルーム参加:', roomId);
 }
 
 
@@ -410,7 +337,7 @@ function onlineMulliganDone() {
 // ロビー画面メッセージ表示
 // ========================================================
 function showLobbyMessage(msg) {
-  const el = document.getElementById('lobby-message');
+  const el = document.getElementById('lobby-status');
   if (el) el.textContent = msg;
 }
 
@@ -425,56 +352,96 @@ function initOnlineMenu() {
   });
 
   startConnectionMonitor();
+}
 
+// dcg.html の onclick="createRoom()" から直接呼ばれる
+async function createRoom() {
   const createBtn = document.getElementById('btn-create-room');
-  const joinBtn   = document.getElementById('btn-join-room');
-  const roomInput = document.getElementById('room-id-input');
-  const roomDisp  = document.getElementById('room-id-display');
+  const roomWrap  = document.getElementById('lobby-room-id-wrap');
+  const roomDisp  = document.getElementById('lobby-room-id-display');
 
-  if (createBtn) {
-    createBtn.onclick = async () => {
-      createBtn.disabled = true;
-      createBtn.textContent = '作成中...';
-      try {
-        const id = await createRoom();
-        if (roomDisp) {
-          roomDisp.textContent = `ルームID: ${id}`;
-          roomDisp.style.display = 'block';
-        }
+  if (createBtn) { createBtn.disabled = true; createBtn.textContent = '作成中...'; }
 
-        // Guestの参加を待つ
-        showLobbyMessage('相手がルームIDを入力するのを待っています...');
-        waitForGuest((guestUid) => {
-          showLobbyMessage('相手が参加しました！デッキを選択してください...');
-          showScreen('hero');
-          initHeroSelect();
-        });
-      } catch (e) {
-        alert('ルーム作成失敗: ' + e.message);
-        createBtn.disabled = false;
-        createBtn.textContent = 'ルームを作成';
-      }
-    };
+  try {
+    if (!Online.myUid) await firebaseSignIn();
+
+    const db    = firebase.database();
+    const ref   = db.ref('rooms').push();
+    const roomId = ref.key;
+
+    await ref.set({
+      meta: {
+        host:      Online.myUid,
+        guest:     null,
+        status:    'waiting',
+        createdAt: firebase.database.ServerValue.TIMESTAMP,
+      },
+      setup: {
+        host:  { heroId: null, deckIds: null, ready: false },
+        guest: { heroId: null, deckIds: null, ready: false },
+      },
+    });
+
+    Online.roomId  = roomId;
+    Online.myRole  = 'host';
+    Online.hostUid = Online.myUid;
+
+    // ルームID表示
+    if (roomWrap) roomWrap.style.display = 'block';
+    if (roomDisp) roomDisp.textContent = roomId;
+
+    showLobbyMessage('相手がルームIDを入力するのを待っています...');
+
+    // Guestの参加を待つ
+    waitForGuest((guestUid) => {
+      showLobbyMessage('相手が参加しました！デッキを選択してください...');
+      showScreen('deck');
+      initDeckBuild();
+    });
+
+  } catch (e) {
+    console.error('[Online] createRoom failed:', e);
+    alert('ルーム作成失敗: ' + e.message);
+    if (createBtn) { createBtn.disabled = false; createBtn.textContent = '＋ ルームを作成'; }
   }
+}
 
-  if (joinBtn) {
-    joinBtn.onclick = async () => {
-      const id = roomInput ? roomInput.value.trim() : '';
-      if (!id) { alert('ルームIDを入力してください'); return; }
+// dcg.html の onclick="joinRoom()" から直接呼ばれる
+async function joinRoom() {
+  const roomInput = document.getElementById('lobby-room-id-input');
+  const joinBtn   = document.getElementById('btn-join-room');
+  const id = roomInput ? roomInput.value.trim() : '';
 
-      joinBtn.disabled = true;
-      joinBtn.textContent = '参加中...';
-      try {
-        await joinRoom(id);
-        showLobbyMessage('参加完了！デッキを選択してください...');
-        showScreen('hero');
-        initHeroSelect();
-      } catch (e) {
-        alert('参加失敗: ' + e.message);
-        joinBtn.disabled = false;
-        joinBtn.textContent = 'ルームに参加';
-      }
-    };
+  if (!id) { alert('ルームIDを入力してください'); return; }
+  if (joinBtn) { joinBtn.disabled = true; joinBtn.textContent = '参加中...'; }
+
+  try {
+    if (!Online.myUid) await firebaseSignIn();
+
+    const db   = firebase.database();
+    const ref  = db.ref(`rooms/${id}/meta`);
+    const snap = await ref.get();
+    const meta = snap.val();
+
+    if (!meta)                  throw new Error('ルームが見つかりません');
+    if (meta.status !== 'waiting') throw new Error('このルームにはすでに参加できません');
+    if (meta.guest)             throw new Error('このルームは満員です');
+
+    await ref.update({ guest: Online.myUid, status: 'ready' });
+
+    Online.roomId   = id;
+    Online.myRole   = 'guest';
+    Online.hostUid  = meta.host;
+    Online.guestUid = Online.myUid;
+
+    showLobbyMessage('参加完了！デッキを選択してください...');
+    showScreen('deck');
+    initDeckBuild();
+
+  } catch (e) {
+    console.error('[Online] joinRoom failed:', e);
+    alert('参加失敗: ' + e.message);
+    if (joinBtn) { joinBtn.disabled = false; joinBtn.textContent = '参加'; }
   }
 }
 
