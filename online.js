@@ -380,9 +380,13 @@ async function createRoom() {
   try {
     if (!Online.myUid) await firebaseSignIn();
 
-    const db    = firebase.database();
-    const ref   = db.ref('rooms').push();
-    const roomId = ref.key;
+    // 6文字の大文字英数字IDを生成（紛らわしい文字を除外）
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let roomId = '';
+    for (let i = 0; i < 6; i++) roomId += chars[Math.floor(Math.random() * chars.length)];
+
+    const db  = firebase.database();
+    const ref = db.ref(`rooms/${roomId}`);
 
     await ref.set({
       meta: {
