@@ -1,6 +1,4 @@
-// ===== online.js =====
-// Firebase Realtime Database を使ったオンライン対戦管理
-
+// ===== online.js (新設計) =====
 const firebaseConfig = {
     apiKey: "AIzaSyAgq6dOapRkf9-NGL0V5Ib7X212I1P1VVE",
     authDomain: "bouzumekuri-online.firebaseapp.com",
@@ -13,447 +11,508 @@ const firebaseConfig = {
 
 firebase.initializeApp(firebaseConfig);
 const db = firebase.database();
+// Firebase Realtime Database を使ったオンライン対戦
+// Host Authoritative / Guest Replay アーキテクチャ
 
+// ========================================================
+// Online グローバル状態
+// ========================================================
 const Online = {
-  roomId: null,
-  myRole: null,
-  myName: null,
-  opponentName: null,
-  opponentHeroId: null,
-  opponentDeck: [],
-  isFirstPlayer: false,
-  isReady: false,
-  listeners: [],
+  roomId:            null,    // 参加中のルームID
+  myRole:            null,    // 'host' | 'guest'
+  myUid:             null,    // Firebase anonymous auth UID
+  hostUid:           null,
+  guestUid:          null,
+  actionSeq:         0,       // 次に送信/期待するアクションシーケンス番号
+  lastAppliedSeq:    0,       // Hostが最後に適用したアクションseq
+  hostMulliganDone:  false,
+  guestMulliganDone: false,
+  wasDisconnected:   false,
+  _stateListener:    null,    // Firebase onValue解除用
+  _actionsListener:  null,
 };
 
-function generateRoomId() {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let id = '';
-  for (let i = 0; i < 6; i++) id += chars[Math.floor(Math.random() * chars.length)];
-  return id;
+
+// ========================================================
+// Firebase 匿名ログイン
+// ========================================================
+async function firebaseSignIn() {
+  try {
+    const result = await firebase.auth().signInAnonymously();
+    Online.myUid = result.user.uid;
+    console.log('[Online] UID:', Online.myUid);
+    return Online.myUid;
+  } catch (e) {
+    console.error('[Online] signIn failed:', e);
+    throw e;
+  }
 }
 
-function setLobbyStatus(msg, color = 'var(--text)') {
-  const el = document.getElementById('lobby-status');
-  if (el) { el.textContent = msg; el.style.color = color; }
-}
 
-// ===== ルーム作成 =====
+// ========================================================
+// ルーム作成 (Host)
+// ========================================================
 async function createRoom() {
-  const name = document.getElementById('lobby-name-input')?.value.trim();
-  if (!name) { setLobbyStatus('名前を入力してください', 'var(--red)'); return; }
+  if (!Online.myUid) await firebaseSignIn();
 
-  const roomId = generateRoomId();
-  Online.roomId = roomId;
-  Online.myRole = 'host';
-  Online.myName = name;
+  const db    = firebase.database();
+  const ref   = db.ref('rooms').push();
+  const roomId = ref.key;
 
-  const roomRef = db.ref(`rooms/${roomId}`);
-  await roomRef.set({
-    host: { name, ready: false, mulliganDone: false },
-    guest: null,
-    status: 'waiting',
-    createdAt: firebase.database.ServerValue.TIMESTAMP,
+  await ref.set({
+    meta: {
+      host:      Online.myUid,
+      guest:     null,
+      status:    'waiting',
+      createdAt: firebase.database.ServerValue.TIMESTAMP,
+    },
+    setup: {
+      host: { heroId: null, deckIds: null, ready: false },
+      guest: { heroId: null, deckIds: null, ready: false },
+    },
   });
-  roomRef.onDisconnect().remove();
 
-  setLobbyStatus(`ルームID: ${roomId}　相手を待っています...`, 'var(--accent)');
-  document.getElementById('lobby-room-id-display').textContent = roomId;
-  document.getElementById('lobby-room-id-wrap').style.display = 'block';
-  document.getElementById('btn-create-room').disabled = true;
-  document.getElementById('btn-join-room').disabled = true;
+  Online.roomId  = roomId;
+  Online.myRole  = 'host';
+  Online.hostUid = Online.myUid;
 
-  waitForGuest(roomId);
+  console.log('[Online] ルーム作成:', roomId);
+  return roomId;
 }
 
-// ===== ルーム参加 =====
-async function joinRoom() {
-  const name = document.getElementById('lobby-name-input')?.value.trim();
-  const roomId = document.getElementById('lobby-room-id-input')?.value.trim().toUpperCase();
 
-  if (!name) { setLobbyStatus('名前を入力してください', 'var(--red)'); return; }
-  if (!roomId) { setLobbyStatus('ルームIDを入力してください', 'var(--red)'); return; }
+// ========================================================
+// ルーム参加 (Guest)
+// ========================================================
+async function joinRoom(roomId) {
+  if (!Online.myUid) await firebaseSignIn();
 
-  const snapshot = await db.ref(`rooms/${roomId}`).once('value');
-  const room = snapshot.val();
+  const db  = firebase.database();
+  const ref = db.ref(`rooms/${roomId}/meta`);
+  const snap = await ref.get();
+  const meta = snap.val();
 
-  if (!room)                    { setLobbyStatus('ルームが見つかりません', 'var(--red)'); return; }
-  if (room.status !== 'waiting'){ setLobbyStatus('このルームはすでに対戦中です', 'var(--red)'); return; }
-  if (room.guest)               { setLobbyStatus('ルームが満員です', 'var(--red)'); return; }
+  if (!meta) throw new Error('ルームが見つかりません');
+  if (meta.status !== 'waiting') throw new Error('このルームにはすでに参加できません');
+  if (meta.guest) throw new Error('このルームは満員です');
 
-  Online.roomId = roomId;
-  Online.myRole = 'guest';
-  Online.myName = name;
-  Online.opponentName = room.host.name;
-
-  await db.ref(`rooms/${roomId}`).update({
-    guest: { name, ready: false, mulliganDone: false },
-    status: 'matched',
+  await ref.update({
+    guest:  Online.myUid,
+    status: 'ready',
   });
-  db.ref(`rooms/${roomId}/guest`).onDisconnect().remove();
-  db.ref(`rooms/${roomId}/status`).onDisconnect().set('waiting');
 
-  setLobbyStatus(`${room.host.name} のルームに参加しました！`, 'var(--green)');
-  document.getElementById('btn-create-room').disabled = true;
-  document.getElementById('btn-join-room').disabled = true;
+  Online.roomId  = roomId;
+  Online.myRole  = 'guest';
+  Online.hostUid = meta.host;
+  Online.guestUid = Online.myUid;
 
-  onMatched();
+  console.log('[Online] ルーム参加:', roomId);
 }
 
-// ===== ゲストを待つ（ホスト側） =====
-function waitForGuest(roomId) {
-  const ref = db.ref(`rooms/${roomId}/status`);
-  const listener = ref.on('value', (snap) => {
-    if (snap.val() === 'matched') {
-      ref.off('value', listener);
-      db.ref(`rooms/${roomId}/guest/name`).once('value').then(s => {
-        Online.opponentName = s.val();
-        onMatched();
-      });
+
+// ========================================================
+// Host: Guestの参加を待機
+// ========================================================
+function waitForGuest(onJoined) {
+  const db  = firebase.database();
+  const ref = db.ref(`rooms/${Online.roomId}/meta/guest`);
+
+  const unsub = ref.on('value', (snap) => {
+    const guestUid = snap.val();
+    if (guestUid && guestUid !== Online.myUid) {
+      Online.guestUid = guestUid;
+      ref.off('value', unsub);
+      onJoined(guestUid);
     }
   });
 }
 
-// ===== マッチング完了 → デッキ構築画面へ =====
-function onMatched() {
-  setLobbyStatus(`対戦相手: ${Online.opponentName}　デッキを構築してください`, 'var(--gold)');
-  setTimeout(() => showScreen('deck'), 1200);
-}
 
-// ===== デッキ・シジル確定 → DBに書き込み、相手の準備を待つ =====
-async function onlineReadyToStart(heroId) {
-  if (!Online.roomId) return;
-  await db.ref(`rooms/${Online.roomId}/${Online.myRole}`).update({
+// ========================================================
+// デッキ・ヒーロー情報をFirebaseに送信
+// ========================================================
+async function uploadSetup(heroId, deckIds) {
+  const db   = firebase.database();
+  const role = Online.myRole; // 'host' | 'guest'
+  await db.ref(`rooms/${Online.roomId}/setup/${role}`).set({
+    heroId,
+    deckIds,
     ready: true,
-    heroId: heroId,
-    deck: playerDeck.map(c => c.id),
   });
-  waitForBothReady();
 }
 
-// ===== 両者の ready 待ち =====
-function waitForBothReady() {
-  setLobbyStatus('相手のデッキ準備を待っています...', 'var(--accent)');
-  showScreen('lobby');
 
-  const ref = db.ref(`rooms/${Online.roomId}`);
-  const listener = ref.on('value', (snap) => {
-    const room = snap.val();
-    if (!room) return;
-    if (room.host?.ready && room.guest?.ready) {
-      ref.off('value', listener);
-      startOnlineGame(room);
+// ========================================================
+// 両者のsetupが揃うのを待つ (Host側)
+// ========================================================
+function waitForBothSetup(onReady) {
+  if (Online.myRole !== 'host') return;
+
+  const db  = firebase.database();
+  const ref = db.ref(`rooms/${Online.roomId}/setup`);
+
+  const unsub = ref.on('value', (snap) => {
+    const setup = snap.val();
+    if (setup?.host?.ready && setup?.guest?.ready) {
+      ref.off('value', unsub);
+      onReady(setup);
     }
   });
 }
 
-// ===== ゲーム状態構築 → マリガンへ =====
-function startOnlineGame(room) {
-  const opponentRole = Online.myRole === 'host' ? 'guest' : 'host';
-  const myData = room[Online.myRole];
-  const opponentData = room[opponentRole];
 
-  Online.opponentHeroId = opponentData.heroId;
-  Online.opponentDeck = opponentData.deck;
-  Online.isFirstPlayer = (Online.myRole === 'host'); // ホストが先攻
+// ========================================================
+// HOST: ゲームを初期化してスナップショットをpush
+// ========================================================
+function hostStartGame(setup) {
+  const hostHero  = SIGIL_LIST.find(s => s.id === setup.host.heroId) || SIGIL_LIST[0];
+  const guestHero = SIGIL_LIST.find(s => s.id === setup.guest.heroId) || SIGIL_LIST[0];
 
-  // シジルを解決
-  const mySigil      = SIGIL_LIST.find(s => s.id === myData.heroId)      || SIGIL_LIST[0];
-  const opponentSigil = SIGIL_LIST.find(s => s.id === opponentData.heroId) || SIGIL_LIST[0];
-  selectedSigil = mySigil;
+  // seedを決定して SyncRng を初期化
+  const rngSeed = Math.floor(Math.random() * 0xFFFFFFFF);
+  SyncRng.seed(rngSeed);
 
-  // 相手デッキをカードオブジェクトに変換
-  const opponentDeckCards = Online.opponentDeck
-    .map(id => ALL_CARDS.find(c => c.id === id))
-    .filter(Boolean)
-    .map(c => ({...c, uid: Math.random()}));
+  // 先攻決定（RNGで決定）
+  const hostFirst = SyncRng.next() < 0.5;
 
-  // ===== G を構築 =====
-  const makePl = (sigil, deckCards) => ({
-    hp: 25, maxHp: 25, mana: 0, maxMana: 0,
-    deck: makeDeck(deckCards),
-    hand: [], field: [],
-    sigil: {...sigil},
-    sigilUseCount: 0, sigilMaxUse: 1, sigilDiscount: 0, deckOutCount: 0,
-    sotListeners: [], eotListeners: [], oppEotListeners: [], oppSotListeners: [],
-    oppSummonListeners: [], spellListeners: [], oppSpellListeners: [],
-    healListeners: [], damagedListeners: [], unitDamagedListeners: [],
-    attackListeners: [], hpZeroListeners: [],
-  });
+  // デッキをIDから復元してシャッフル
+  function buildDeckFromIds(deckIds) {
+    return SyncRng.shuffle(
+      deckIds.map(id => {
+        const card = ALL_CARDS.find(c => c.id === id);
+        return { ...card, uid: _nextUid() };
+      })
+    );
+  }
+
+  // UID採番（RNGベース）
+  function _nextUid() {
+    return 'u' + Math.floor(SyncRng.next() * 1e9).toString(36);
+  }
+
+  const hostDeck  = buildDeckFromIds(setup.host.deckIds);
+  const guestDeck = buildDeckFromIds(setup.guest.deckIds);
+
+  function makePlayerState(hero, deck) {
+    return {
+      hp: 25, maxHp: 25,
+      mana: 0, maxMana: 0,
+      deck,
+      hand: [],
+      field: [],
+      sigil: { ...hero },
+      sigilUseCount: 0,
+      sigilMaxUse: 1,
+      sigilDiscount: 0,
+      deckOutCount: 0,
+      sotListeners: [],
+      eotListeners: [],
+      oppEotListeners: [],
+      oppSotListeners: [],
+      oppSummonListeners: [],
+      spellListeners: [],
+      oppSpellListeners: [],
+      healListeners: [],
+      damagedListeners: [],
+      unitDamagedListeners: [],
+      attackListeners: [],
+      hpZeroListeners: [],
+    };
+  }
 
   G = {
     turn: 1,
-    isPlayerTurn: Online.isFirstPlayer,
-    playerFirst: Online.isFirstPlayer,
+    isPlayerTurn: hostFirst,
+    playerFirst: hostFirst,
+    gameOver: false,
+    _rngState: rngSeed,
+    aiDifficulty: 'online',
+    aiMemory: { prevPlayerField: [], prevPlayerHp: 25, comboTarget: null },
+    aiSkipCards: new Set(),
+    player: makePlayerState(hostHero, hostDeck),
+    enemy:  makePlayerState(guestHero, guestDeck),
+    selectedCard: null,
+    phase: 'main',
+    targetingMode: null,
+    multiTargetStore: null,
+    discardMode: false,
+    aiThinking: false,
     onlineMode: true,
-    aiDifficulty: null, aiMemory: null, aiSkipCards: new Set(),
-    player: makePl(mySigil, playerDeck),
-    enemy:  makePl(opponentSigil, opponentDeckCards),
-    selectedCard: null, phase: 'main', targetingMode: null,
-    multiTargetStore: null, gameOver: false, aiThinking: false,
-    discardMode: false, log: [],
-    mulliganRemain: 3, mulliganSelected: new Set(),
+    log: [],
   };
 
-  // 初期ドロー（3枚）
+  // 初期ドロー (3枚)
   for (let i = 0; i < 3; i++) drawCard(G.player);
   for (let i = 0; i < 3; i++) drawCard(G.enemy);
 
-  // 相手アクション受信リスナーを開始
-  listenOpponentActions();
+  // マリガン開始
+  G.mulliganRemain = 3;
+  G.mulliganSelected = new Set();
 
-  // マリガンへ
+  Online.hostMulliganDone  = false;
+  Online.guestMulliganDone = false;
+  Online.actionSeq         = 0;
+  Online.lastAppliedSeq    = 0;
+
+  // Guestのアクション受信開始
+  hostStartListeningActions();
+
+  // 状態を先にpushしてGuestが初期手札を確認できるようにする
+  hostPushSnapshot();
+
   showScreen('game');
   showMulliganModal();
 }
 
-// ===== マリガン完了（core.jsのendMulligan末尾から呼ぶ） =====
-async function onlineMulliganDone() {
-  if (!Online.roomId) return;
 
-  await db.ref(`rooms/${Online.roomId}/${Online.myRole}/mulliganDone`).set(true);
+// ========================================================
+// GUEST: state リスナーを開始
+// ========================================================
+function guestStartListeningState() {
+  const db  = firebase.database();
+  const ref = db.ref(`rooms/${Online.roomId}/state`);
 
-  // UIを「待機中」にする
-  const statusEl = document.getElementById('ctrl-status');
-  if (statusEl) statusEl.textContent = '相手のマリガン待ち...';
-  document.getElementById('btn-end-turn').disabled = true;
-
-  // 両者の mulliganDone を監視
-  const ref = db.ref(`rooms/${Online.roomId}`);
-  const listener = ref.on('value', (snap) => {
-    const room = snap.val();
-    if (!room) return;
-    if (room.host?.mulliganDone && room.guest?.mulliganDone) {
-      ref.off('value', listener);
-      onBothMulliganDone();
-    }
-  });
-}
-
-// ===== 両者マリガン完了 → ゲーム本開始 =====
-function onBothMulliganDone() {
-  // 投了ボタンを表示（オンライン対戦中のみ）
-  document.getElementById('btn-surrender').style.display = 'block';
-  addLog('🌐 オンライン対戦開始！', 'system');
-  addLog(`あなた: ${Online.myName}　相手: ${Online.opponentName}`, 'system');
-  addLog(Online.isFirstPlayer ? 'あなたが先攻です' : '相手が先攻です', 'system');
-  startTurn();
-}
-
-// ===== 自分の操作を送信 =====
-async function sendAction(actionObj) {
-  if (!Online.roomId) return;
-  await db.ref(`rooms/${Online.roomId}/actions`).push({
-    role: Online.myRole,
-    ...actionObj,
-    timestamp: firebase.database.ServerValue.TIMESTAMP,
-  });
-}
-
-// ===== 相手の操作を受信 =====
-function listenOpponentActions() {
-  const opponentRole = Online.myRole === 'host' ? 'guest' : 'host';
-  const ref = db.ref(`rooms/${Online.roomId}/actions`);
-  const startedAt = Date.now();
-
-  const listener = ref.on('child_added', (snap) => {
-    const action = snap.val();
-    if (action.role !== opponentRole) return;
-    if (action.timestamp && action.timestamp < startedAt) return;
-    applyOpponentAction(action);
-  });
-  Online.listeners.push({ ref, listener, event: 'child_added' });
-}
-
-// ===== 受信アクションをゲームに反映 =====
-function applyOpponentAction(action) {
-  if (G.gameOver) return;
-  switch (action.type) {
-    case 'end-turn':   applyRemoteEndTurn();        break;
-    case 'play-card':  applyRemotePlayCard(action);  break;
-    case 'attack':     applyRemoteAttack(action);    break;
-    case 'use-sigil':  applyRemoteSigil(action);     break;
-    case 'game-over':  onOpponentSurrender();         break;
-    default: console.warn('未知のアクション:', action.type);
+  if (Online._stateListener) {
+    ref.off('value', Online._stateListener);
   }
+
+  Online._stateListener = ref.on('value', (snap) => {
+    const data = snap.val();
+    if (!data || !data.snapshot) return;
+
+    // すでに適用済みのseqは無視
+    if (data.seq <= Online.actionSeq) return;
+
+    guestApplySnapshot(data.snapshot);
+  });
 }
 
-// ===== リモート：ターン終了 =====
-function applyRemoteEndTurn() {
-  if (G.gameOver) return;
-  triggerEndOfTurn(G.enemy);
-  triggerOppEndOfTurn(G.player);
+
+// ========================================================
+// HOST: ターン終了（プレイヤー操作から呼ばれる）
+// ========================================================
+function playerEndTurnOnline() {
+  if (Online.myRole !== 'host') return;
+  if (!G.isPlayerTurn || G.gameOver) return;
+  if (G.phase === 'discard') { addLog('捨てるカードを選んでください', null); return; }
+
+  // Hostのターン終了処理
+  triggerEndOfTurn(G.player);
+  triggerOppEndOfTurn(G.enemy);
   cleanDeadUnits();
-  checkHp(G.player); checkHp(G.enemy);
-  if (G.gameOver) return;
-
-  G.selectedCard = null;
-  G.phase = 'main';
-  G.isPlayerTurn = true;
-  G.turn++;
-  renderAll();
-  startTurn();
-}
-
-// ===== リモート：カードプレイ =====
-function applyRemotePlayCard(action) {
-  // handIdx基準で手札を特定（送信側がindexを送る）
-  const handIdx = action.handIdx;
-  if (handIdx == null || handIdx < 0 || handIdx >= G.enemy.hand.length) {
-    addLog(`[同期エラー] 相手の手札インデックスが無効 (handIdx:${handIdx})`, 'damage');
+  checkHp(G.player);
+  checkHp(G.enemy);
+  if (G.gameOver) {
+    hostPushSnapshot();
     return;
   }
 
-  let target = resolveRemoteTarget(action);
-  executePlayCard(G.enemy, handIdx, target);
+  G.isPlayerTurn = false;
+  G.selectedCard = null;
+  G.phase        = 'main';
+
+  document.getElementById('btn-end-turn').disabled = true;
+  addLog('--- 相手のターン ---', 'important');
+
+  // GuestのSOTをHostがシミュレート
+  startTurnOnline('guest-perspective');
+  hostPushSnapshot();
   renderAll();
 }
 
-// ===== リモート：攻撃 =====
-function applyRemoteAttack(action) {
-  // attackerIdx基準で攻撃者を特定（送信側がindexを送る）
-  const attacker = G.enemy.field[action.attackerIdx];
-  if (!attacker) { addLog(`[同期エラー] 攻撃者が見つかりません (idx:${action.attackerIdx})`, 'damage'); return; }
 
-  let target = null;
-  if (action.targetType === 'face') {
-    target = { type: 'face' };
-  } else if (action.targetType === 'unit') {
-    const card = G.player.field[action.targetIdx];
-    if (card) target = { type: 'unit', card };
+// ========================================================
+// HOST: Guestターン開始処理（Host視点でenemyのターン）
+// ========================================================
+function startTurnOnline(perspective) {
+  // G.isPlayerTurn が false の時 = Guestのターン
+  const turnPl = G.isPlayerTurn ? G.player : G.enemy;
+  const oppPl  = G.isPlayerTurn ? G.enemy  : G.player;
+
+  turnPl.maxMana = Math.min(10, turnPl.maxMana + 1);
+  turnPl.mana    = turnPl.maxMana;
+  turnPl.sigilUseCount = 0;
+
+  // 先攻1ターン目のドローなし判定
+  const isFirst = G.turn === 1;
+  const isFirstPlayer = G.isPlayerTurn ? G.playerFirst : !G.playerFirst;
+  if (!(isFirst && isFirstPlayer)) drawCard(turnPl);
+
+  // 睡眠解除・攻撃フラグリセット
+  turnPl.field.forEach(c => { c.hasAttacked = false; });
+
+  triggerStartOfTurn(turnPl);
+  triggerOppStartOfTurn(oppPl);
+
+  const bar = document.getElementById('card-confirm-bar');
+  if (bar) bar.classList.remove('active');
+  G.aiSkipCards = new Set();
+
+  if (G.isPlayerTurn) {
+    // Hostのターン
+    addLog(`--- あなたのターン ${G.turn} ---`, 'important');
+    document.getElementById('btn-end-turn').disabled = false;
+  } else {
+    // Guestのターン
+    addLog(`--- 相手のターン ${G.turn} ---`, 'important');
+    document.getElementById('btn-end-turn').disabled = true;
   }
-  if (!target) return;
 
-  animAttack(attacker, false).then(() => {
-    executeAttack(G.enemy, attacker, G.player, target);
-    const dmg = target.type === 'unit'
-      ? [animDamage(target.card), animDamage(attacker)]
-      : [animFaceDamage(true)];
-    return Promise.all(dmg);
-  }).then(() => {
-    cleanDeadUnits();
-    checkHp(G.player); checkHp(G.enemy);
-    if (!G.gameOver) renderAll();
-  });
-}
-
-// ===== リモート：シジル使用 =====
-function applyRemoteSigil(action) {
-  const target = resolveRemoteTarget(action);
-  applyRemoteSigilEffect(G.enemy, target, action.sigilId);
   renderAll();
 }
 
-function applyRemoteSigilEffect(pl, target, sigilId) {
-  const opp = G.player;
-  const cost = Math.max(0, 2 - (pl.sigilDiscount || 0));
-  pl.mana -= cost;
-  pl.sigilUseCount++;
 
-  switch (sigilId) {
-    case 'burn':
-      if (target?.type === 'unit' && target.card) dealDamageToUnit(target.card, 1);
-      else dealDamage(opp, 1);
-      addLog('相手シジル：焦熱', 'damage'); break;
-    case 'mid':
-      spawnToken(pl, {id:'tok_mid', name:'フェアリー', type:'ユニット', cost:0, atk:1, hp:1, keyword:'', trigger:'', effect:''});
-      addLog('相手シジル：召喚', 'important'); break;
-    case 'draw':
-      drawCard(pl);
-      addLog('相手シジル：叡智', 'important'); break;
-    case 'heal':
-      if (target?.card && target.isAlly) {
-        target.card.currentHp = Math.min(target.card.hp, target.card.currentHp + 2);
-      } else {
-        applyHeal(pl, 2, null);
+// ========================================================
+// onlineReadyToStart: デッキ画面の「対戦開始」ボタンから呼ばれる
+// ========================================================
+async function onlineReadyToStart(heroId) {
+  const deckIds = playerDeck.map(c => c.id);
+
+  try {
+    await uploadSetup(heroId, deckIds);
+
+    if (Online.myRole === 'host') {
+      // Guestのready待ち
+      showLobbyMessage('相手の準備を待っています...');
+      waitForBothSetup((setup) => {
+        showScreen('game');
+        hostStartGame(setup);
+      });
+    } else {
+      // Guest: Hostのstate待ちリスナー開始
+      showLobbyMessage('ゲームの開始を待っています...');
+      guestStartListeningState();
+    }
+  } catch (e) {
+    console.error('[Online] onlineReadyToStart failed:', e);
+    alert('対戦開始に失敗しました: ' + e.message);
+  }
+}
+
+
+// ========================================================
+// マリガン完了 (core.js の endMulligan から呼ばれる)
+// ========================================================
+function onlineMulliganDone() {
+  if (Online.myRole === 'host') {
+    Online.hostMulliganDone = true;
+    checkBothMulliganDone();
+  } else {
+    // Guest: Firebaseにmulligan-doneを送信
+    sendAction({ type: 'mulligan-done', payload: {} });
+    showLobbyMessage('相手のマリガンを待っています...');
+    // 実際のゲーム開始はHostのsnapshotを受信次第
+  }
+}
+
+
+// ========================================================
+// ロビー画面メッセージ表示
+// ========================================================
+function showLobbyMessage(msg) {
+  const el = document.getElementById('lobby-message');
+  if (el) el.textContent = msg;
+}
+
+
+// ========================================================
+// UI: オンラインメニュー初期化
+// ========================================================
+function initOnlineMenu() {
+  // 匿名ログイン
+  firebaseSignIn().catch(e => {
+    console.error('[Online] 初期ログイン失敗:', e);
+  });
+
+  startConnectionMonitor();
+
+  const createBtn = document.getElementById('btn-create-room');
+  const joinBtn   = document.getElementById('btn-join-room');
+  const roomInput = document.getElementById('room-id-input');
+  const roomDisp  = document.getElementById('room-id-display');
+
+  if (createBtn) {
+    createBtn.onclick = async () => {
+      createBtn.disabled = true;
+      createBtn.textContent = '作成中...';
+      try {
+        const id = await createRoom();
+        if (roomDisp) {
+          roomDisp.textContent = `ルームID: ${id}`;
+          roomDisp.style.display = 'block';
+        }
+
+        // Guestの参加を待つ
+        showLobbyMessage('相手がルームIDを入力するのを待っています...');
+        waitForGuest((guestUid) => {
+          showLobbyMessage('相手が参加しました！デッキを選択してください...');
+          showScreen('hero');
+          initHeroSelect();
+        });
+      } catch (e) {
+        alert('ルーム作成失敗: ' + e.message);
+        createBtn.disabled = false;
+        createBtn.textContent = 'ルームを作成';
       }
-      addLog('相手シジル：治癒', 'heal'); break;
-    case 'buff':
-      if (target?.card) target.card.currentAtk++;
-      addLog('相手シジル：鼓舞', 'heal'); break;
-    case 'debuff':
-      if (target?.card) applyDebuffToUnit(target.card, -1, 0);
-      addLog('相手シジル：衰弱', 'damage'); break;
+    };
   }
 
-  cleanDeadUnits();
-  checkHp(G.player); checkHp(G.enemy);
-}
+  if (joinBtn) {
+    joinBtn.onclick = async () => {
+      const id = roomInput ? roomInput.value.trim() : '';
+      if (!id) { alert('ルームIDを入力してください'); return; }
 
-// ===== ターゲット情報を index から実オブジェクトに復元 =====
-// 送信側: player/enemyのフィールドindex + side('player'|'enemy') で送る
-// 受信側視点: 送信側の'player'フィールド = G.enemy、'enemy'フィールド = G.player
-function resolveRemoteTarget(action) {
-  if (!action.targetType) return null;
-
-  const senderSelf = G.enemy.field;  // 送信側の自分フィールド
-  const senderOpp  = G.player.field; // 送信側の相手フィールド
-
-  switch (action.targetType) {
-    case 'face':
-      return { type: 'face' };
-    case 'ally-face':
-      return { type: 'ally', isAlly: true };
-    case 'unit': {
-      const side = action.targetSide === 'player' ? senderSelf : senderOpp;
-      const card = side[action.targetIdx];
-      if (!card) return null;
-      const isAlly = senderSelf.includes(card);
-      return { type: 'unit', card, isAlly };
-    }
-    case 'shrine': {
-      const side = action.targetSide === 'player' ? senderSelf : senderOpp;
-      const card = side[action.targetIdx];
-      return card ? { type: 'shrine', card } : null;
-    }
-    case 'multi': {
-      const targets = (action.targetIdxs || []).map(t => {
-        const side = t.side === 'player' ? senderSelf : senderOpp;
-        const card = side[t.idx];
-        return card ? { type: 'unit', card } : null;
-      }).filter(Boolean);
-      return { type: 'multi', targets };
-    }
-    default: return null;
+      joinBtn.disabled = true;
+      joinBtn.textContent = '参加中...';
+      try {
+        await joinRoom(id);
+        showLobbyMessage('参加完了！デッキを選択してください...');
+        showScreen('hero');
+        initHeroSelect();
+      } catch (e) {
+        alert('参加失敗: ' + e.message);
+        joinBtn.disabled = false;
+        joinBtn.textContent = 'ルームに参加';
+      }
+    };
   }
 }
 
-// ===== ゲーム終了表示 =====
-function showGameEnd(playerWon) {
-  G.gameOver = true;
-  cleanupOnline();
-  const overlay = document.getElementById('game-overlay');
-  const title   = document.getElementById('overlay-title');
-  if (!overlay || !title) return;
-  title.textContent = playerWon ? 'VICTORY' : 'DEFEAT';
-  title.className   = playerWon ? 'win' : 'lose';
-  overlay.classList.add('active');
-  addLog(playerWon ? '勝利！' : '敗北...', 'important');
-}
 
-// ===== 相手が投了 =====
-function onOpponentSurrender() {
-  addLog('相手が投了しました', 'system');
-  showGameEnd(true);
-}
-
-// ===== 自分が投了 =====
-async function surrender() {
-  if (!Online.roomId) return;
-  await sendAction({ type: 'game-over' });
-  showGameEnd(false);
-}
-
-// ===== 後片付け =====
+// ========================================================
+// Guest: 切断時のクリーンアップ
+// ========================================================
 function cleanupOnline() {
-  Online.listeners.forEach(({ ref, listener, event }) => ref.off(event, listener));
-  Online.listeners = [];
-  if (Online.myRole === 'host' && Online.roomId) db.ref(`rooms/${Online.roomId}`).remove();
-  // 投了ボタンを非表示に戻す
-  const btn = document.getElementById('btn-surrender');
-  if (btn) btn.style.display = 'none';
-  Object.assign(Online, {
-    roomId: null, myRole: null, myName: null, opponentName: null,
-    opponentHeroId: null, opponentDeck: [], isFirstPlayer: false, isReady: false,
-  });
+  if (!Online.roomId) return;
+
+  const db = firebase.database();
+
+  if (Online._stateListener) {
+    db.ref(`rooms/${Online.roomId}/state`).off('value', Online._stateListener);
+    Online._stateListener = null;
+  }
+
+  if (Online._actionsListener) {
+    db.ref(`rooms/${Online.roomId}/actions`).off('child_added', Online._actionsListener);
+    Online._actionsListener = null;
+  }
+
+  Online.roomId  = null;
+  Online.myRole  = null;
+  Online.actionSeq = 0;
+  Online.lastAppliedSeq = 0;
 }
+
+
+// ========================================================
+// 後方互換: core.js / effects.js から呼ばれる関数名を維持
+// ========================================================
+
+// core.js の endTurn() から呼ばれる
+// (core.js側でG.onlineMode時に委譲)
+// → playerEndTurnOnline() が本体（上記）
+
+// core.js の executePlayCard() / playerAttackTarget() / executeSigil() からは
+// sendAction() を直接呼ぶ（game_sync.js に定義）
+
+// effects.js の endTurn() から呼ばれるsendAction は game_sync.js に定義済み

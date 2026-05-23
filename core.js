@@ -244,7 +244,8 @@ function autoDeck() {
 
 // ===== GAME =====
 function makeDeck(cards) {
-  return [...cards].map(c => ({...c, uid: Math.random()})).sort(() => Math.random() - 0.5);
+  const withUid = cards.map(c => ({...c, uid: 'u' + SyncRng.int(1e9).toString(36)}));
+  return SyncRng.shuffle(withUid);
 }
 
 function buildAIDeck() {
@@ -262,14 +263,14 @@ function buildAIDeck() {
     }
     return true;
   };
-  const pool = [...ALL_CARDS].sort(() => Math.random() - 0.5);
+  const pool = SyncRng.shuffle([...ALL_CARDS]);
   for (const c of pool) {
     if (deck.length >= 30) break;
     if (canAdd(c)) {
-      deck.push({...c, uid: Math.random()});
+      deck.push({...c, uid: 'u' + SyncRng.int(1e9).toString(36)});
       // 通常カードは2枚まで
       if (!(c.keyword && c.keyword.includes(LEGEND_KEYWORD)) && canAdd(c)) {
-        deck.push({...c, uid: Math.random()});
+        deck.push({...c, uid: 'u' + SyncRng.int(1e9).toString(36)});
       }
     }
   }
@@ -279,7 +280,7 @@ function buildAIDeck() {
 function createBoardCard(card) {
   return {
     ...card,
-    uid: Math.random(),
+    uid: 'u' + SyncRng.int(1e9).toString(36),
     currentHp: card.hp,
     currentAtk: card.atk,
     sleeping: true, // summoning sickness
@@ -290,12 +291,18 @@ function createBoardCard(card) {
 }
 
 function startGame() {
+  // オンラインモードではhostStartGame()を使うのでここは呼ばれない
+  if (G && G.onlineMode) return;
+
+  // AI戦用：ローカルランダムseedでSyncRngを初期化
+  SyncRng.seed(Math.floor(Math.random() * 0xFFFFFFFF));
+
   // 未選択時はランダムシジルを自動割り当て
   if (!selectedSigil && typeof SIGIL_LIST !== 'undefined' && SIGIL_LIST.length > 0) {
-    selectedSigil = SIGIL_LIST[Math.floor(Math.random() * SIGIL_LIST.length)];
+    selectedSigil = SIGIL_LIST[SyncRng.int(SIGIL_LIST.length)];
   }
-  const isFirst = Math.random() < 0.5;
-  const aiSigil = SIGIL_LIST[Math.floor(Math.random() * SIGIL_LIST.length)];
+  const isFirst = SyncRng.next() < 0.5;
+  const aiSigil = SIGIL_LIST[SyncRng.int(SIGIL_LIST.length)];
   const diffRadio = document.querySelector('input[name="ai-difficulty"]:checked');
   const aiDifficulty = diffRadio ? diffRadio.value : 'easy';
 
@@ -470,10 +477,7 @@ function doMulligan() {
     returned.push(G.player.hand.splice(i, 1)[0]);
   });
   returned.forEach(c => G.player.deck.push(c));
-  for (let i = G.player.deck.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [G.player.deck[i], G.player.deck[j]] = [G.player.deck[j], G.player.deck[i]];
-  }
+  G.player.deck = SyncRng.shuffle(G.player.deck);
 
   G.mulliganRemain -= returned.length;
   G.mulliganSelected.clear();
@@ -552,13 +556,13 @@ function startTurn() {
   if (G.isPlayerTurn) {
     addLog('--- あなたのターン ' + G.turn + ' ---', 'important');
     document.getElementById('btn-end-turn').disabled = false;
-    if (G.onlineMode && Online.myRole === 'host') hostPushState();
+    if (G.onlineMode && Online.myRole === 'host') hostPushSnapshot();
     renderAll();
   } else if (G.onlineMode) {
     // オンライン（Host視点）: 相手=Guestのターン。Guestのアクション待ち
     addLog('--- 相手のターン ' + G.turn + ' ---', 'important');
     document.getElementById('btn-end-turn').disabled = true;
-    if (Online.myRole === 'host') hostPushState();
+    if (Online.myRole === 'host') hostPushSnapshot();
     renderAll();
   } else {
     addLog('--- AIのターン ' + G.turn + ' ---', 'important');
@@ -835,7 +839,7 @@ function executePlayCard(pl, handIdx, target) {
       return;
     }
 
-    const bc = {...card, uid: Math.random()};
+    const bc = {...card, uid: 'u' + SyncRng.int(1e9).toString(36)};
     pl.field.push(bc);
     addLog(`${isPlayer?'あなた':'AI'}が「${card.name}」を設置`, 'important');
     applyShrineEffect(pl, bc, card, isPlayer);
@@ -898,46 +902,13 @@ function executePlayCard(pl, handIdx, target) {
   checkHp(pl === G.player ? G.enemy : G.player);
   checkHp(pl);
 
-  // オンライン：自分のカードプレイを送信
-  // Host: G適用済みのためhostPushStateのみ / Guest: actionsに送信
+  // オンライン：カードプレイを送信 / スナップショットをpush
   if (G.onlineMode && pl === G.player) {
-    if (Online.myRole === 'host') {
-      hostPushState();
+    if (Online.myRole === 'guest') {
+      _onlineAfterPlayCard(handIdx, target, card);
     } else {
-      const actionObj = {
-        type: 'play-card',
-        handIdx: handIdx,
-      };
-      if (target) {
-        if (target.type === 'face') {
-          actionObj.targetType = 'face';
-        } else if (target.type === 'ally') {
-          actionObj.targetType = 'ally-face';
-        } else if (target.type === 'unit' && target.card) {
-          actionObj.targetType = 'unit';
-          const pIdx = G.player.field.indexOf(target.card);
-          const eIdx = G.enemy.field.indexOf(target.card);
-          if (pIdx !== -1) { actionObj.targetSide = 'player'; actionObj.targetIdx = pIdx; }
-          else if (eIdx !== -1) { actionObj.targetSide = 'enemy'; actionObj.targetIdx = eIdx; }
-        } else if (target.type === 'shrine' && target.card) {
-          actionObj.targetType = 'shrine';
-          const pIdx = G.player.field.indexOf(target.card);
-          const eIdx = G.enemy.field.indexOf(target.card);
-          if (pIdx !== -1) { actionObj.targetSide = 'player'; actionObj.targetIdx = pIdx; }
-          else if (eIdx !== -1) { actionObj.targetSide = 'enemy'; actionObj.targetIdx = eIdx; }
-        } else if (target.type === 'multi' && target.targets) {
-          actionObj.targetType = 'multi';
-          actionObj.targetIdxs = target.targets.map(t => {
-            if (!t.card) return null;
-            const pIdx = G.player.field.indexOf(t.card);
-            const eIdx = G.enemy.field.indexOf(t.card);
-            if (pIdx !== -1) return { side: 'player', idx: pIdx };
-            if (eIdx !== -1) return { side: 'enemy', idx: eIdx };
-            return null;
-          }).filter(Boolean);
-        }
-      }
-      sendAction(actionObj);
+      // Host：G適用済みなのでsnapshotをpush
+      hostPushSnapshot();
     }
   }
 
@@ -1060,7 +1031,7 @@ function applyBattlecry(pl, bc, card, target, isPlayer) {
     case 'c96': { // レーテ：相手の手札を最大2枚ランダム破棄
       const discardCount = Math.min(2, opp.hand.length);
       for (let i = 0; i < discardCount; i++) {
-        const idx = Math.floor(Math.random() * opp.hand.length);
+        const idx = SyncRng.int(opp.hand.length);
         const discarded = opp.hand.splice(idx, 1)[0];
         addLog(`レーテ登場時：「${isPlayer ? 'AI' : 'あなた'}」の手札「${discarded.name}」を破棄`, 'damage');
       }
@@ -1076,7 +1047,7 @@ function applyBattlecry(pl, bc, card, target, isPlayer) {
       break;
     case 'c98': { // ロトパゴイ：相手の手札をランダムに1枚破棄
       if (opp.hand.length > 0) {
-        const idx98 = Math.floor(Math.random() * opp.hand.length);
+        const idx98 = SyncRng.int(opp.hand.length);
         const discarded98 = opp.hand.splice(idx98, 1)[0];
         addLog(`ロトパゴイ登場時：「${isPlayer ? 'AI' : 'あなた'}」の手札「${discarded98.name}」を破棄`, 'damage');
       } else {
@@ -1328,7 +1299,7 @@ function applySpell(pl, card, target, isPlayer) {
         targetOwner.field = targetOwner.field.filter(c => c !== targetUnit);
         if (targetOwner.field.length < 5) {
           const chimera = {
-            id: 'tok_c78', uid: Math.random(), name: 'キメラ',
+            id: 'tok_c78', uid: 'u' + SyncRng.int(1e9).toString(36), name: 'キメラ',
             type: 'ユニット', cost: x, atk: x, hp: x,
             currentAtk: x, currentHp: x, keyword: '', trigger: '', effect: '', aiRole: ''
           };
@@ -1432,7 +1403,7 @@ function applySpell(pl, card, target, isPlayer) {
         // 睡眠付与・攻撃済みフラグをセット
         stealTarget.sleeping = true;
         stealTarget.hasAttacked = true;
-        stealTarget.uid = Math.random(); // UIDを更新
+        stealTarget.uid = 'u' + SyncRng.int(1e9).toString(36); // UIDを更新
         // 自分の場に追加＆リスナー再登録
         pl.field.push(stealTarget);
         onCardEnterField(pl, stealTarget);
@@ -1449,7 +1420,7 @@ function applySpell(pl, card, target, isPlayer) {
 
 function spawnToken(pl, tpl) {
   if (pl.field.length >= 5) return;
-  const bc = createBoardCard({...tpl, uid: Math.random()});
+  const bc = createBoardCard({...tpl, uid: 'u' + SyncRng.int(1e9).toString(36)});
   if (tpl.keyword && tpl.keyword.includes('速攻')) bc.sleeping = false;
   bc._owner = pl;
   pl.field.push(bc);
@@ -1533,7 +1504,7 @@ function triggerDeathrattle(unit, pl) {
     switch(unit.id) {
       case 'c3': drawCard(pl); addLog('死亡時ドロー', 'important'); break;
       case 'c9': spawnToken(pl, {...makeToken('1/1'), id:'tok_c9', name:'ミニスライム'}); addLog('ミニスライム召喚', 'important'); break;
-      case 'c16': pl.hand.push({...makeToken('1/2'), id:'tok_c16', name:'レヴナントの欠片', uid: Math.random()}); addLog('レヴナントの欠片を入手', 'important'); break;
+      case 'c16': pl.hand.push({...makeToken('1/2'), id:'tok_c16', name:'レヴナントの欠片', uid: 'u' + SyncRng.int(1e9).toString(36)}); addLog('レヴナントの欠片を入手', 'important'); break;
       case 'c43': spawnToken(pl, {...makeToken('4/4'), id:'tok_c43', name:'再誕の不死鳥'}); addLog('再誕の不死鳥召喚', 'important'); break;
     }
   }
@@ -1722,21 +1693,6 @@ function playerAttackTarget(target) {
   const defCard = target.type === 'unit' ? target.card : null;
   const attackerUid = attacker.uid;
 
-  // オンライン：攻撃を送信
-  if (G.onlineMode) {
-    if (Online.myRole === 'host') {
-      // Host: G適用後にpushするだけ（攻撃アニメーション後にpush）
-    } else {
-      const actionObj = {
-        type: 'attack',
-        attackerIdx: G.player.field.indexOf(attacker),
-        targetType: target.type === 'face' ? 'face' : 'unit',
-      };
-      if (defCard) actionObj.targetIdx = G.enemy.field.indexOf(defCard);
-      sendAction(actionObj);
-    }
-  }
-
   // 攻撃アニメーション
   animAttack(attacker, true).then(() => {
     executeAttack(G.player, attacker, opp, target);
@@ -1752,7 +1708,13 @@ function playerAttackTarget(target) {
     cleanDeadUnits();
     checkHp(G.player);
     checkHp(G.enemy);
-    if (G.onlineMode && Online.myRole === 'host') hostPushState();
+    if (G.onlineMode) {
+      if (Online.myRole === 'guest') {
+        _onlineAfterAttack(attacker, target, defCard);
+      } else {
+        hostPushSnapshot();
+      }
+    }
     if (!G.gameOver) renderAll();
   });
 }
@@ -1946,29 +1908,12 @@ function executeSigil(target) {
   cleanDeadUnits();
   checkHp(G.enemy);
 
-  // オンライン：シジル使用を送信
+  // オンライン：シジル使用を送信 / スナップショットをpush
   if (G.onlineMode) {
-    if (Online.myRole === 'host') {
-      hostPushState();
+    if (Online.myRole === 'guest') {
+      _onlineAfterSigil(hp, target);
     } else {
-      const actionObj = {
-        type: 'use-sigil',
-        sigilId: hp.id,
-      };
-      if (target) {
-        if (target.type === 'face') {
-          actionObj.targetType = 'face';
-        } else if (target.type === 'ally') {
-          actionObj.targetType = 'ally-face';
-        } else if (target.card) {
-          actionObj.targetType = 'unit';
-          const pIdx = G.player.field.indexOf(target.card);
-          const eIdx = G.enemy.field.indexOf(target.card);
-          if (pIdx !== -1) { actionObj.targetSide = 'player'; actionObj.targetIdx = pIdx; }
-          else if (eIdx !== -1) { actionObj.targetSide = 'enemy'; actionObj.targetIdx = eIdx; }
-        }
-      }
-      sendAction(actionObj);
+      hostPushSnapshot();
     }
   }
 
@@ -1976,13 +1921,24 @@ function executeSigil(target) {
 }
 
 // ===== ターン終了（btn-end-turnから呼ばれる） =====
-// ui.jsがこの関数名を呼んでいる場合のエントリーポイント
 function endTurn() {
   if (!G || !G.isPlayerTurn || G.gameOver) return;
+  if (G.phase === 'discard') { addLog('捨てるカードを選んでください', null); return; }
 
   if (G.onlineMode) {
-    // オンライン時はonline.jsのplayerEndTurnOnlineに委譲
-    playerEndTurnOnline();
+    if (Online.myRole === 'host') {
+      // Host：online.jsのplayerEndTurnOnlineに委譲
+      playerEndTurnOnline();
+    } else {
+      // Guest：アクションを送信するだけ。実際の処理はHostが行う
+      G.isPlayerTurn = false;
+      G.selectedCard = null;
+      G.phase = 'main';
+      document.getElementById('btn-end-turn').disabled = true;
+      addLog('--- 相手のターン ---', 'important');
+      renderAll();
+      sendAction({ type: 'end-turn', payload: {} });
+    }
     return;
   }
 
