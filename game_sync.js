@@ -120,19 +120,20 @@ function deserializeState(snap) {
   }
 
   function restorePlayer(data) {
+    if (!data) return null;
     const pl = {
-      hp: data.hp,
-      maxHp: data.maxHp,
-      mana: data.mana,
-      maxMana: data.maxMana,
+      hp: data.hp || 25,
+      maxHp: data.maxHp || 25,
+      mana: data.mana || 0,
+      maxMana: data.maxMana || 0,
       deckOutCount: data.deckOutCount || 0,
-      sigilUseCount: data.sigilUseCount,
-      sigilMaxUse: data.sigilMaxUse,
+      sigilUseCount: data.sigilUseCount || 0,
+      sigilMaxUse: data.sigilMaxUse || 1,
       sigilDiscount: data.sigilDiscount || 0,
-      sigil: { ...data.sigil },
-      deck: data.deck.map(c => ({ ...c })),
-      hand: data.hand.map(c => ({ ...c })),
-      field: data.field.map(c => ({ ...c })),
+      sigil: { ...(data.sigil || {}) },
+      deck:  (data.deck  || []).map(c => ({ ...c })),
+      hand:  (data.hand  || []).map(c => ({ ...c })),
+      field: (data.field || []).map(c => ({ ...c })),
       ...makeEmptyListeners(),
     };
     return pl;
@@ -659,16 +660,19 @@ function showOnlineStatus(msg) {
 // ========================================================
 function startConnectionMonitor() {
   const connRef = firebase.database().ref('.info/connected');
+  let firstCall = true;
   connRef.on('value', (snap) => {
     if (snap.val() === false) {
-      showOnlineStatus('接続が切れています... 再接続中');
+      if (!firstCall) showOnlineStatus('接続が切れています... 再接続中');
+      Online.wasDisconnected = true;
     } else {
       showOnlineStatus('');
-      if (Online.roomId && Online.wasDisconnected) {
+      // 初回接続は無視、2回目以降の再接続のみ復元処理
+      if (!firstCall && Online.roomId && Online.wasDisconnected) {
         Online.wasDisconnected = false;
         reconnectAndRestore();
       }
+      firstCall = false;
     }
-    Online.wasDisconnected = !snap.val();
   });
 }
