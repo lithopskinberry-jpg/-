@@ -107,7 +107,7 @@ function renderAll() {
   if (G.isPlayerTurn && (G.phase === 'attack-select' || G.phase === 'hero-targeting' || G.phase === 'targeting')) {
     const hasGuard = G.enemy.field.some(c => c.type === 'ユニット' && c.keyword && c.keyword.includes('守護'));
     const attackerIsHidden = G.selectedCard?.source === 'field' && G.player.field[G.selectedCard?.idx]?.keyword?.includes('隠密');
-    const isHealSpell = G.targetingMode?.card && HEAL_SPELL_IDS.includes(G.targetingMode.card.id);
+    const isHealSpell = G.targetingMode?.card && isDeclaredHealChoose(G.targetingMode.card);
 
     if (G.phase === 'attack-select') {
       if (!hasGuard || attackerIsHidden) ePortrait.classList.add('targetable');
@@ -119,8 +119,17 @@ function renderAll() {
       pPortrait.classList.add('targetable');
       ePortrait.classList.add('targetable');
     } else if (G.phase === 'targeting') {
-      const eff = G.targetingMode?.card?.effect || '';
-      if (eff.includes('相手') || eff.includes('プレイヤー一人')) ePortrait.classList.add('targetable');
+      const chooseEffect = G.targetingMode?.card ? getChooseEffect(G.targetingMode.card) : null;
+      if (chooseEffect) {
+        // 宣言駆動：本体も対象にできる効果だけ肖像を光らせる
+        if (chooseEffect.target.zone === 'faceOrUnit' || chooseEffect.target.zone === 'face') {
+          if (chooseEffect.target.side !== 'ally') ePortrait.classList.add('targetable');
+          if (chooseEffect.target.side !== 'enemy') pPortrait.classList.add('targetable');
+        }
+      } else {
+        const eff = G.targetingMode?.card?.effect || '';
+        if (eff.includes('相手') || eff.includes('プレイヤー一人')) ePortrait.classList.add('targetable');
+      }
     }
   }
 
@@ -182,11 +191,13 @@ function renderField(elId, field, isPlayer) {
       const mode = G.targetingMode?.card || (G.phase === 'hero-targeting' ? {effect: selectedSigil.desc} : null);
       if (mode) {
         const eff = mode.effect || '';
-        const isHealSpell = G.targetingMode?.card && HEAL_SPELL_IDS.includes(G.targetingMode.card.id);
+        const chooseEffect = G.targetingMode?.card ? getChooseEffect(G.targetingMode.card) : null;
 
-        // Heal spells: own and enemy units both targetable
-        if (isHealSpell) {
-          if (card.type === 'ユニット') {
+        if (chooseEffect) {
+          // 宣言駆動の対象選択：side/zone から対象可否を決める
+          const side = chooseEffect.target.side;
+          const sideOk = side === 'any' ? true : side === 'ally' ? isPlayer : !isPlayer;
+          if (sideOk && card.type === 'ユニット') {
             cardEl.classList.add('targetable');
             cardEl.onclick = () => onClickTarget({type:'unit', card, isAlly: isPlayer});
           }
@@ -198,7 +209,7 @@ function renderField(elId, field, isPlayer) {
             }
           }
           if (isPlayer && card.type === 'ユニット') {
-            if (eff.includes('自ユニット一体') || G.phase === 'hero-targeting' || G.targetingMode?.card?.id === 'c69' || G.targetingMode?.card?.id === 'c90') {
+            if (eff.includes('自ユニット一体') || G.phase === 'hero-targeting' || G.targetingMode?.card?.id === 'c90') {
               cardEl.classList.add('targetable');
               cardEl.onclick = () => onClickTarget({type:'unit', card, isAlly: true});
             }

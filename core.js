@@ -730,10 +730,159 @@ function showAttackCancelBar(unitName) {
   bar.classList.add('active');
 }
 
-// Cards that need full target selection (including heal targets)
-const HEAL_SPELL_IDS = ['c4','c22','c40']; // 3点回復, 5点回復, 8点回復
+// ===== 宣言駆動の効果エンジン（効果統一・移行第一弾） =====
+// カード定義の effects 配列（trigger/kind/amount/target/ai）を読んで実行する。
+// effects を持たないカードは従来の個別処理（applyBattlecry/applySpell等のswitch）を通る。
+// オンライン同期では effects がシリアライズされないため、id から定義を引き直す。
+function getCardEffects(card, trigger) {
+  if (!card) return [];
+  let effects = card.effects;
+  if (!effects && typeof ALL_CARDS !== 'undefined') {
+    const def = ALL_CARDS.find(c => c.id === card.id);
+    effects = def ? def.effects : null;
+  }
+  if (!effects) return [];
+  return trigger ? effects.filter(e => e.trigger === trigger) : effects;
+}
+
+function hasDeclaredEffects(card, trigger) {
+  return getCardEffects(card, trigger).length > 0;
+}
+
+// 対象選択が必要な宣言（play / battlecry）を返す。なければ null
+function getChooseEffect(card) {
+  return getCardEffects(card).find(e =>
+    (e.trigger === 'play' || e.trigger === 'battlecry') &&
+    e.target && e.target.select === 'choose') || null;
+}
+
+function isDeclaredHealChoose(card) {
+  const e = getChooseEffect(card);
+  return !!(e && e.kind === 'heal');
+}
+
+// 宣言の対象候補ユニット（プレイヤー視点の対象選択可否判定用）
+function declaredTargetCandidates(effect) {
+  const t = effect.target || {};
+  const fields = t.side === 'enemy' ? [G.enemy]
+    : t.side === 'ally' ? [G.player]
+    : [G.player, G.enemy];
+  return fields.flatMap(pl => pl.field.filter(c => c.type === 'ユニット'));
+}
+
+function resolveDeclaredTargets(pl, source, effect, target) {
+  const opp = pl === G.player ? G.enemy : G.player;
+  const t = effect.target;
+  if (!t || t.select === 'none') return [null];
+
+  if (t.select === 'all') {
+    const ownerPl = t.side === 'enemy' ? opp : pl;
+    return ownerPl.field
+      .filter(c => c.type === 'ユニット' && !(t.excludeSelf && c === source))
+      .map(card => ({type: 'unit', card}));
+  }
+
+  if (t.select === 'choose') {
+    if (target && target.card && target.card.type === 'ユニット') {
+      const inAlly = pl.field.includes(target.card);
+      const inEnemy = opp.field.includes(target.card);
+      const sideOk = t.side === 'any' ? (inAlly || inEnemy)
+        : t.side === 'ally' ? inAlly
+        : inEnemy;
+      if (sideOk) return [{type: 'unit', card: target.card}];
+      return [];
+    }
+    if (target && (target.type === 'face' || target.type === 'ally')) {
+      if (t.zone !== 'faceOrUnit' && t.zone !== 'face') return [];
+      let facePl;
+      if (target.type === 'ally') facePl = pl;
+      else if (target.owner === 'player') facePl = G.player;
+      else if (target.owner === 'enemy') facePl = G.enemy;
+      else facePl = opp;
+      const sideOk = t.side === 'any' ? true
+        : t.side === 'ally' ? facePl === pl
+        : facePl === opp;
+      return sideOk ? [{type: 'face', pl: facePl}] : [];
+    }
+    // 対象が渡されなかった回復は従来通り自分を回復する
+    if (effect.kind === 'heal') return [{type: 'face', pl}];
+    return [];
+  }
+
+  return [];
+}
+
+function applyDeclaredEffect(pl, source, effect, target) {
+  const targets = resolveDeclaredTargets(pl, source, effect, target);
+  targets.forEach(tgt => {
+    switch (effect.kind) {
+      case 'damage':
+        if (tgt && tgt.type === 'unit') dealDamageToUnit(tgt.card, effect.amount);
+        else if (tgt && tgt.type === 'face') dealDamage(tgt.pl, effect.amount);
+        break;
+      case 'heal':
+        if (tgt && tgt.type === 'unit') {
+          tgt.card.currentHp = Math.min(tgt.card.hp, tgt.card.currentHp + effect.amount);
+          addLog(`「${tgt.card.name}」${effect.amount}点回復`, 'heal');
+        } else if (tgt && tgt.type === 'face') {
+          applyHeal(tgt.pl, effect.amount, null);
+        }
+        break;
+      case 'draw':
+        for (let i = 0; i < (effect.amount || 1); i++) drawCard(pl);
+        break;
+      case 'buff':
+        if (tgt && tgt.type === 'unit') {
+          // 仕様決定（判断2）：バフは最大HPも増やす
+          tgt.card.currentAtk += effect.atk || 0;
+          tgt.card.currentHp += effect.hp || 0;
+          tgt.card.hp += effect.hp || 0;
+          if (effect.anim) animBuff(tgt.card);
+        }
+        break;
+      case 'debuff':
+        if (tgt && tgt.type === 'unit') applyDebuffToUnit(tgt.card, effect.atk || 0, effect.hp || 0);
+        break;
+      case 'summon':
+        if (effect.token) {
+          spawnToken(pl, {...effect.token, type: 'ユニット', cost: 0, trigger: '', effect: '', aiRole: ''});
+        }
+        break;
+      case 'sleep':
+        if (tgt && tgt.type === 'unit' && !checkShield(tgt.card)) {
+          tgt.card.sleeping = true;
+          tgt.card.hasAttacked = true;
+        }
+        break;
+    }
+  });
+  // ログ：全体対象は対象0でも従来通り出す。単体対象は対象がいたときだけ出す
+  const logTarget = targets.find(tgt => tgt && tgt.type === 'unit');
+  const shouldLog = effect.log && (targets.length > 0 || (effect.target && effect.target.select === 'all'));
+  if (shouldLog && !(effect.log.includes('{target}') && !logTarget)) {
+    addLog(effect.log.replace('{target}', logTarget ? logTarget.card.name : ''), effect.logClass || 'important');
+  }
+}
+
+// trigger に合う宣言があれば実行して true、なければ false（従来経路へ）
+function runDeclaredEffects(pl, source, trigger, target) {
+  const effects = getCardEffects(source, trigger);
+  if (effects.length === 0) return false;
+  effects.forEach(effect => applyDeclaredEffect(pl, source, effect, target));
+  return true;
+}
+
 
 function needsTarget(card) {
+  const chooseEffect = getChooseEffect(card);
+  if (chooseEffect) {
+    // 登場時の単体対象は、候補がいなければ対象選択を出さず効果をスキップする（従来通り）
+    if (chooseEffect.target.skipIfNoCandidate) {
+      return declaredTargetCandidates(chooseEffect).length > 0;
+    }
+    return true;
+  }
+  if (hasDeclaredEffects(card)) return false;
   if (card.type === 'ユニット') {
     if (card.trigger === '登場時' && card.effect.includes('相手')) {
       if (card.id === 'c59') return false; // イフリート：全体ダメージのためターゲット不要
@@ -767,8 +916,7 @@ function needsTarget(card) {
       return G.player.field.some(c => c.type === 'ユニット') || G.enemy.field.some(c => c.type === 'ユニット');
     }
     // c72蒼波はターゲット不要（自動で左から処理）
-    if (card.id === 'c69') return true; // 単体バフは自ユニット対象
-    return needTarget.some(t => card.effect.includes(t)) || HEAL_SPELL_IDS.includes(card.id);
+    return needTarget.some(t => card.effect.includes(t));
   }
   return false;
 }
@@ -874,8 +1022,15 @@ function executePlayCard(pl, handIdx, target) {
     }
 
     // 対象必須カードで有効なtargetがない場合はキャンセル
-    const requiresUnitTarget = ['ユニット一体', '自ユニット一体', '敵ユニット一体', 'ユニット一体または陣地'].some(t => card.effect.includes(t));
-    const requiresFaceTarget = card.effect.includes('相手または') || card.effect.includes('プレイヤー一人');
+    const declaredChoose = getChooseEffect(card);
+    const requiresUnitTarget = declaredChoose
+      ? declaredChoose.target.zone !== 'face'
+      : hasDeclaredEffects(card, 'play') ? false
+      : ['ユニット一体', '自ユニット一体', '敵ユニット一体', 'ユニット一体または陣地'].some(t => card.effect.includes(t));
+    const requiresFaceTarget = declaredChoose
+      ? declaredChoose.target.zone === 'face'
+      : hasDeclaredEffects(card, 'play') ? false
+      : card.effect.includes('相手または') || card.effect.includes('プレイヤー一人');
     const hasValidTarget = (target && target.card) || (target && target.type === 'face') || (target && target.type === 'ally') || (target && target.type === 'multi');
     if ((requiresUnitTarget || requiresFaceTarget) && !hasValidTarget) {
       pl.mana += effectiveCost(card);
@@ -974,18 +1129,13 @@ function applyShrineEffect(pl, bc, card, isPlayer) {
 }
 
 function applyBattlecry(pl, bc, card, target, isPlayer) {
+  if (runDeclaredEffects(pl, bc, 'battlecry', target)) return;
   const opp = isPlayer ? G.enemy : G.player;
   switch(card.id) {
-    case 'c7': spawnToken(pl, {...makeToken('1/1'), id:'tok_c7', name:'ハーピー'}); break;
-    case 'c28': { const targets28 = [...opp.field]; targets28.forEach(u => dealDamageToUnit(u, 2)); addLog('全体2点ダメージ', 'damage'); break; }
     case 'c38':
       if (target && target.type === 'face') { dealDamage(opp, 3); }
       else if (target && target.card) { dealDamageToUnit(target.card, 3); }
       else { dealDamage(opp, 3); }
-      break;
-    case 'c45': // 全体バフ
-      pl.field.filter(c => c.type === 'ユニット' && c !== bc).forEach(u => { u.currentAtk++; u.currentHp++; });
-      addLog('自軍全体+1/+1', 'heal');
       break;
     case 'c51': { // 大量展開
       const beforeCount = pl.field.length;
@@ -996,10 +1146,6 @@ function applyBattlecry(pl, bc, card, target, isPlayer) {
       if (burned > 0) addLog(`大量展開：フィールド上限のため${burned}体がバーン`, 'damage');
       break;
     }
-    case 'c54': // ヒルド
-      pl.field.filter(c => c.type === 'ユニット' && c !== bc).forEach(u => { u.currentAtk+=2; u.currentHp+=2; });
-      addLog('自軍全体+2/+2', 'heal');
-      break;
     case 'c55': // スキュラ（回復なし）
       { const targets55 = [...opp.field]; targets55.forEach(u => dealDamageToUnit(u, 2)); }
       addLog('敵全体2点ダメ', 'damage');
@@ -1008,9 +1154,6 @@ function applyBattlecry(pl, bc, card, target, isPlayer) {
       dealDamage(opp, 3);
       { const targets59 = [...opp.field]; targets59.forEach(u => dealDamageToUnit(u, 3)); }
       addLog('相手と敵全体に3点ダメ', 'damage');
-      break;
-    case 'c68': // 登場時1点ダメ
-      if (target && target.card) { dealDamageToUnit(target.card, 1); addLog(`「${target.card.name}」1点ダメ`, 'damage'); }
       break;
     case 'c73': // リリス：完全無効化
       if (target && target.card) {
@@ -1054,15 +1197,6 @@ function applyBattlecry(pl, bc, card, target, isPlayer) {
       dealDamage(opp, 5);
       applyHeal(pl, 5, null);
       addLog('エリザベート登場時：相手に5点ダメージ＆自分5点回復', 'important');
-      break;
-    case 'c89': // マンドラゴラ：敵ユニット一体を睡眠にする
-      if (target && target.card) {
-        if (!checkShield(target.card)) {
-          target.card.sleeping = true;
-          target.card.hasAttacked = true;
-          addLog(`マンドラゴラ登場時：「${target.card.name}」が睡眠状態になった`, 'damage');
-        }
-      }
       break;
     case 'c91': // ワイトキング：デッキ残り10枚未満で+5/+5
       if (pl.deck.length < 10) {
@@ -1117,48 +1251,14 @@ function applyBattlecry(pl, bc, card, target, isPlayer) {
 } // end applyBattlecry
 
 function applySpell(pl, card, target, isPlayer) {
+  if (runDeclaredEffects(pl, card, 'play', target)) return;
   const opp = isPlayer ? G.enemy : G.player;
   const targetPl = (target && target.type === 'ally') ? pl : opp;
 
   switch(card.id) {
-    case 'c4': // 3点回復
-      if (target && target.type === 'face') applyHeal(target.owner === 'enemy' ? G.enemy : G.player, 3, null);
-      else if (target && target.card) { target.card.currentHp = Math.min(target.card.hp, target.card.currentHp + 3); addLog(`「${target.card.name}」3点回復`, 'heal'); }
-      else applyHeal(pl, 3, null);
-      break;
     case 'c5': // -2/0デバフ
       if (target && target.card) { applyDebuffToUnit(target.card, -2, 0); }
       addLog('-2/0デバフ', 'damage');
-      break;
-    case 'c10': // 2点ダメ
-      if (target && target.card) { dealDamageToUnit(target.card, 2); }
-      else if (target && target.type === 'face') { dealDamage(opp, 2); }
-      else { dealDamage(opp, 2); }
-      break;
-    case 'c11': // 全体1点
-      opp.field.filter(c => c.type === 'ユニット').forEach(u => { dealDamageToUnit(u, 1); });
-      addLog('敵全体1点ダメ', 'damage');
-      break;
-    case 'c19': // 全体バフ（永続）
-      pl.field.filter(c => c.type === 'ユニット').forEach(u => {
-        u.currentAtk++; u.currentHp++;
-        u.hp++;
-        animBuff(u);
-      });
-      addLog('自軍全体+1/+1（永続）', 'heal');
-      break;
-    case 'c20': // 2ドロー
-      drawCard(pl); drawCard(pl);
-      addLog('2枚ドロー', 'important');
-      break;
-    case 'c21': // 全体デバフ
-      opp.field.forEach(u => { applyDebuffToUnit(u, -1, -1); });
-      addLog('敵全体-1/-1', 'damage');
-      break;
-    case 'c22': // 5点回復
-      if (target && target.type === 'face') applyHeal(target.owner === 'enemy' ? G.enemy : G.player, 5, null);
-      else if (target && target.card) { target.card.currentHp = Math.min(target.card.hp, target.card.currentHp + 5); addLog(`「${target.card.name}」5点回復`, 'heal'); }
-      else applyHeal(pl, 5, null);
       break;
     case 'c31': // 4点ダメスペル（敵ユニット一体のみ）
       if (target && target.card) { dealDamageToUnit(target.card, 4); addLog(`「${target.card.name}」4点ダメ`, 'damage'); }
@@ -1169,15 +1269,6 @@ function applySpell(pl, card, target, isPlayer) {
       addLog('自分と自軍3点回復', 'heal');
       break;
     case 'c38': // 3/4 3点ダメ (spell part handled via unit battlecry above)
-      break;
-    case 'c39': // 全体3点
-      { const targets39 = [...opp.field]; targets39.forEach(u => dealDamageToUnit(u, 3)); }
-      addLog('敵全体3点ダメ', 'damage');
-      break;
-    case 'c40': // 8点回復
-      if (target && target.type === 'face') applyHeal(target.owner === 'enemy' ? G.enemy : G.player, 8, null);
-      else if (target && target.card) { target.card.currentHp = Math.min(target.card.hp, target.card.currentHp + 8); addLog(`「${target.card.name}」8点回復`, 'heal'); }
-      else applyHeal(pl, 8, null);
       break;
     case 'c41': // 2ドロー+回復
       drawCard(pl); drawCard(pl);
@@ -1241,10 +1332,6 @@ function applySpell(pl, card, target, isPlayer) {
         addLog('ハルマゲドン：全ユニット・全陣地を破壊！', 'damage');
       }
       break;
-    case 'c57': // 全体5点
-      { const targets57 = [...opp.field]; targets57.forEach(u => dealDamageToUnit(u, 5)); }
-      addLog('敵全体5点ダメ', 'damage');
-      break;
     case 'c61': // 陣地破壊（自分・相手どちらも対象）
       if (target && target.card) {
         // どちらのフィールドにあるか検索
@@ -1275,13 +1362,6 @@ function applySpell(pl, card, target, isPlayer) {
           addLog(`AI：「${pl.hand[discardIdx].name}」を捨てた`, 'damage');
           pl.hand.splice(discardIdx, 1);
         }
-      }
-      break;
-    case 'c69': // 単体バフ +2/+2
-      if (target && target.card) {
-        target.card.currentAtk += 2; target.card.currentHp += 2; target.card.hp += 2;
-        animBuff(target.card);
-        addLog(`「${target.card.name}」+2/+2バフ`, 'heal');
       }
       break;
     case 'c71': // ダモクレスの剣：対象のATKと同値のダメージ
@@ -1456,9 +1536,6 @@ function applySpell(pl, card, target, isPlayer) {
       }
       break;
     }
-      if (card.effect.includes('ユニット一体')) {
-        if (target && target.card) { dealDamageToUnit(target.card, parseInt(card.effect.match(/(\d+)点/)?.[1]||0)); }
-      }
   }
 }
 
@@ -1545,11 +1622,9 @@ function triggerDeathrattle(unit, pl) {
   const opp = pl === G.player ? G.enemy : G.player;
   if (!unit.trigger) return;
   if (unit.trigger.includes('死亡時')) {
+    if (runDeclaredEffects(pl, unit, 'deathrattle', null)) return;
     switch(unit.id) {
-      case 'c3': drawCard(pl); addLog('死亡時ドロー', 'important'); break;
-      case 'c9': spawnToken(pl, {...makeToken('1/1'), id:'tok_c9', name:'ミニスライム'}); addLog('ミニスライム召喚', 'important'); break;
       case 'c16': pl.hand.push({...makeToken('1/2'), id:'tok_c16', name:'レヴナントの欠片', uid: Math.random()}); addLog('レヴナントの欠片を入手', 'important'); break;
-      case 'c43': spawnToken(pl, {...makeToken('4/4'), id:'tok_c43', name:'再誕の不死鳥'}); addLog('再誕の不死鳥召喚', 'important'); break;
     }
   }
 }

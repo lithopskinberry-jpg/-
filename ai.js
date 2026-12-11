@@ -66,6 +66,8 @@ function aiAct() {
           if (!G.gameOver) setTimeout(aiAct, 200);
           return;
         }
+      } else if (hasDeclaredEffects(c, 'battlecry')) {
+        target = getDeclaredBattlecryTarget(c, ai, player, 'easy');
       } else if (c.id === 'c82') { // ウィリー・ウィンキー：プレイヤーユニット2体を睡眠
         const targets82 = player.field.filter(u => u.type === 'ユニット').sort((a,b) => b.currentAtk - a.currentAtk);
         if (targets82.length >= 2) {
@@ -171,10 +173,76 @@ function aiAct() {
   }, 500);
 }
 
+// ===== 宣言駆動のAI対象選択（効果統一・移行第一弾） =====
+// effects 宣言の ai.easy / ai.normal ポリシーを読む。宣言がないカードは undefined を返し、
+// 従来のswitchに任せる。null は「今は使わない（手札に残す）」。
+function getDeclaredAITarget(card, ai, player, difficulty) {
+  const effects = getCardEffects(card, 'play');
+  if (effects.length === 0) return undefined;
+  const effect = effects[0];
+  const policy = effect.ai && effect.ai[difficulty];
+  const enemyUnits = player.field.filter(c => c.type === 'ユニット');
+  const allyUnits = ai.field.filter(c => c.type === 'ユニット');
+  const byHighestAtk = [...enemyUnits].sort((a, b) => b.currentAtk - a.currentAtk)[0];
+  switch (policy) {
+    case 'allyFace': return {type: 'ally'};
+    case 'face': return {type: 'face'};
+    case 'healSynergyOrAllyFace': {
+      const hbu = ai.field.find(c => c.aiRole === 'healSynergy');
+      return hbu ? {type: 'unit', card: hbu, isAlly: true} : {type: 'ally'};
+    }
+    case 'highestAtkEnemyOrNull':
+      // 仕様決定（判断3）：AIもプレイヤーと同じく、対象がいなければ本体に撃たない
+      return byHighestAtk ? {type: 'unit', card: byHighestAtk} : null;
+    case 'killableOrHighestAtkEnemyOrNull': {
+      const killable = enemyUnits.filter(c => c.currentHp <= effect.amount)
+        .sort((a, b) => b.currentAtk - a.currentAtk)[0];
+      const t = killable || byHighestAtk;
+      return t ? {type: 'unit', card: t} : null;
+    }
+    case 'enemyUnitsOrNull':
+      // 仕様決定（判断3）：敵ユニットがいないときの全体効果の空撃ちを止める
+      return enemyUnits.length > 0 ? {type: 'face'} : null;
+    case 'allyUnitsOrNull':
+      return allyUnits.length > 0 ? {type: 'face'} : null;
+    case 'strongestAllyOrNull': {
+      const strongest = [...allyUnits].sort((a, b) => b.currentAtk - a.currentAtk)[0];
+      return strongest ? {type: 'unit', card: strongest, isAlly: true} : null;
+    }
+    case 'healSynergyOrStrongestAllyOrNull': {
+      const hbu = ai.field.find(c => c.aiRole === 'healSynergy');
+      const strongest = [...allyUnits].sort((a, b) => b.currentAtk - a.currentAtk)[0];
+      const tgt = hbu || strongest;
+      return tgt ? {type: 'unit', card: tgt, isAlly: true} : null;
+    }
+    default:
+      return {type: 'face'};
+  }
+}
+
+// 登場時効果のAI対象。宣言があるカードは結果（null含む）をそのまま使い、
+// 宣言がないカードは undefined を返して従来のテキスト判定に任せる。
+function getDeclaredBattlecryTarget(card, ai, player, difficulty) {
+  const effects = getCardEffects(card, 'battlecry');
+  if (effects.length === 0) return undefined;
+  const effect = effects[0];
+  if (!effect.target || effect.target.select !== 'choose') return null;
+  const enemyUnits = player.field.filter(c => c.type === 'ユニット');
+  const policy = effect.ai && effect.ai[difficulty];
+  let t = null;
+  if (policy === 'weakestEnemyOrFace') {
+    t = [...enemyUnits].sort((a, b) => a.currentHp - b.currentHp)[0];
+  } else if (policy === 'highestAtkEnemyOrFace') {
+    t = [...enemyUnits].sort((a, b) => b.currentAtk - a.currentAtk)[0];
+  }
+  return t ? {type: 'unit', card: t} : {type: 'face'};
+}
+
 function getAISpellTarget(card, ai, player) {
+  const declared = getDeclaredAITarget(card, ai, player, 'easy');
+  if (declared !== undefined) return declared;
   switch(card.id) {
-    case 'c4': case 'c22': case 'c40': return {type:'ally'};
-    case 'c5': case 'c10': case 'c31': case 'c71': case 'c73': {
+    case 'c5': case 'c31': case 'c71': case 'c73': {
       const t = player.field.filter(c => c.type === 'ユニット').sort((a,b) => b.currentAtk - a.currentAtk)[0];
       return t ? {type:'unit', card:t} : (card.id === 'c5' ? null : {type:'face'});
     }
@@ -211,10 +279,6 @@ function getAISpellTarget(card, ai, player) {
       const t90 = player.field.filter(c => c.type === 'ユニット' && c.currentHp > c.currentAtk)
         .sort((a, b) => (b.currentHp - b.currentAtk) - (a.currentHp - a.currentAtk))[0];
       return t90 ? {type:'unit', card:t90} : null;
-    }
-    case 'c69': { // 風精の追い風：自ユニットにバフ。いなければパス
-      const strongest = ai.field.filter(c => c.type === 'ユニット').sort((a,b) => b.currentAtk - a.currentAtk)[0];
-      return strongest ? { type:'unit', card: strongest, isAlly: true } : null;
     }
     // c62: ジャーンの書はターゲット不要（AI処理はapplySpell内で完結）
     default: return {type:'face'};
@@ -425,6 +489,8 @@ function aiActNormal() {
           if (!G.gameOver) setTimeout(aiActNormal, 200);
           return;
         }
+      } else if (hasDeclaredEffects(c, 'battlecry')) {
+        target = getDeclaredBattlecryTarget(c, ai, player, 'normal');
       } else if (c.id === 'c82') { // ウィリー・ウィンキー：ATK高い順にプレイヤーユニット2体を睡眠
         const targets82 = player.field.filter(u => u.type === 'ユニット').sort((a,b) => b.currentAtk - a.currentAtk);
         if (targets82.length >= 2) {
@@ -534,14 +600,11 @@ function aiActNormal() {
 }
 
 function getAINormalSpellTarget(card, ai, player) {
+  const declared = getDeclaredAITarget(card, ai, player, 'normal');
+  if (declared !== undefined) return declared;
   switch (card.id) {
 
     // ===== 回復スペル =====
-    case 'c4': case 'c22': case 'c40': {
-      const hbu = ai.field.find(c => c.aiRole === 'healSynergy');
-      if (hbu) return { type:'unit', card: hbu, isAlly: true };
-      return { type:'ally' };
-    }
     case 'c32': case 'c41':
       return { type:'ally' };
 
@@ -552,12 +615,6 @@ function getAINormalSpellTarget(card, ai, player) {
     }
 
     // ===== 単体ダメージ =====
-    case 'c10': { // 火精の火遊び：2点 → HPが2以下を優先（ジャスキル）、なければ最高ATK
-      const killable = player.field.filter(c => c.type === 'ユニット' && c.currentHp <= 2).sort((a,b) => b.currentAtk - a.currentAtk)[0];
-      if (killable) return { type:'unit', card: killable };
-      const t = player.field.filter(c => c.type === 'ユニット').sort((a,b) => b.currentAtk - a.currentAtk)[0];
-      return t ? { type:'unit', card:t } : null;
-    }
     case 'c31': { // トールハンマー：4点 → HPが4以下を優先（ジャスキル）、なければ最高ATK
       const killable = player.field.filter(c => c.type === 'ユニット' && c.currentHp <= 4).sort((a,b) => b.currentAtk - a.currentAtk)[0];
       if (killable) return { type:'unit', card: killable };
@@ -576,12 +633,6 @@ function getAINormalSpellTarget(card, ai, player) {
     }
 
     // ===== 単体バフ =====
-    case 'c69': { // 風精の追い風：healSynergyか最高ATKユニットにバフ
-      const hbu = ai.field.find(c => c.aiRole === 'healSynergy');
-      const strongest = ai.field.filter(c => c.type === 'ユニット').sort((a,b) => b.currentAtk - a.currentAtk)[0];
-      const tgt = hbu || strongest;
-      return tgt ? { type:'unit', card: tgt, isAlly: true } : null;
-    }
 
     // ===== 単体除去 =====
     case 'c47': { // 破壊の言霊：最高ATKのユニット/陣地を破壊
@@ -638,7 +689,7 @@ function getAINormalSpellTarget(card, ai, player) {
     }
 
     // ===== 全体ダメージ・全体デバフ：敵ユニットがいる時のみ =====
-    case 'c11': case 'c39': case 'c57': case 'c81': case 'c21': case 'c72':
+    case 'c81': case 'c72':
       return player.field.some(c => c.type === 'ユニット') ? { type:'face' } : null;
 
     // ===== ターゲット不要系（ドロー・マナ・全体バフ・トークンなど） =====
