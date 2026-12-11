@@ -1,5 +1,5 @@
 // 更新を配るときはこのバージョンを上げる（キャッシュ優先のため、上げないと古い dcg.html が残る）
-const CACHE_NAME = 'dcg-v6';
+const CACHE_NAME = 'dcg-v7';
 
 const MUST_CACHE = [
   './',

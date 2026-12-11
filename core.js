@@ -572,16 +572,31 @@ function startTurn() {
 // Returns aura bonus {atk, hp, penetrate} from shrines for a player's units
 function getAuraBonus(pl) {
   let atk = 0, hp = 0, penetrate = false;
-  const holyBellCount = pl.field.filter(c => c.id === 'c12').length;
-  atk += holyBellCount; hp += holyBellCount;  // ホーリーベル：枚数分+1/+1オーラ（重複あり）
-  if (pl.field.some(c => c.id === 'c60')) { atk += 3; penetrate = true; } // 騒乱スタンピード（常時オーラ）
+  // オーラ宣言（trigger:'aura'）を読む。stack:true は枚数分重複、それ以外は1枚分のみ
+  const seen = new Set();
+  pl.field.forEach(c => {
+    if (c.effect === '【無効化済み】') return;
+    getCardEffects(c, 'aura').forEach(e => {
+      if (e.scope === 'both') return; // 両者対象（コスト半減）は isManaAuraActive 側
+      if (!e.stack) {
+        if (seen.has(c.id)) return;
+        seen.add(c.id);
+      }
+      atk += e.atk || 0;
+      hp += e.hp || 0;
+      if (e.penetrate) penetrate = true;
+    });
+  });
   return {atk, hp, penetrate};
 }
 
 // ユニットが貫通を持つか（自身のキーワード or 騒乱スタンピードオーラ）
 // 魔力溢れる遺跡(c79)オーラ：両者どちらかの場にあればtrue（重複なし）
 function isManaAuraActive() {
-  return G.player.field.some(c => c.id === 'c79') || G.enemy.field.some(c => c.id === 'c79');
+  // scope:'both' の manaHalf オーラがどちらかの場にあれば有効（重複なし）
+  return [G.player, G.enemy].some(pl => pl.field.some(c =>
+    c.effect !== '【無効化済み】' &&
+    getCardEffects(c, 'aura').some(e => e.manaHalf)));
 }
 
 // 手札カードの実効コストを返す（魔力の源泉オーラ適用）
@@ -793,6 +808,30 @@ function resolveDeclaredTargets(pl, source, effect, target) {
       .map(card => ({type: 'unit', card}));
   }
 
+  if (t.select === 'random' || t.select === 'lowestHp') {
+    const ownerPl = t.side === 'enemy' ? opp : pl;
+    let pool = ownerPl.field.filter(c => c.type === 'ユニット' && !(t.excludeSelf && c === source));
+    if (t.filter === 'notSleeping') pool = pool.filter(c => !c.sleeping);
+    if (t.select === 'lowestHp') {
+      const bonusHp = getAuraBonus(ownerPl).hp;
+      pool = pool.filter(c => c.currentHp + bonusHp > 0);
+      if (pool.length === 0) return [];
+      const lowest = pool.reduce((a, b) => (a.currentHp + bonusHp <= b.currentHp + bonusHp ? a : b));
+      return [{type: 'unit', card: lowest}];
+    }
+    if (pool.length === 0) return [];
+    return [{type: 'unit', card: pool[Math.floor(Math.random() * pool.length)]}];
+  }
+
+  if (t.select === 'context') {
+    // リスナー引数のユニット（相手召喚時など）
+    return (target && target.card) ? [{type: 'unit', card: target.card}] : [];
+  }
+  if (t.select === 'contextFace') {
+    // リスナー引数のプレイヤー（相手スペル使用時など）
+    return (target && target.pl) ? [{type: 'face', pl: target.pl}] : [];
+  }
+
   if (t.select === 'choose') {
     if (target && target.card && (target.card.type === 'ユニット' || target.card.type === '陣地')) {
       const zoneOk = t.zone === 'unitOrShrine' ? true
@@ -837,16 +876,29 @@ function applyDeclaredEffect(pl, source, effect, target) {
   }
   const opp = pl === G.player ? G.enemy : G.player;
   const targets = resolveDeclaredTargets(pl, source, effect, target);
+  let logSuppressed = false;   // 障壁で無効化されたとき等、メインログを出さない
+  let logTargetName = null;    // kind側で決まる {target}（手札カード等）
+  let spawnedCount = 0;
   targets.forEach(tgt => {
     switch (effect.kind) {
       case 'damage':
-        if (tgt && tgt.type === 'unit') dealDamageToUnit(tgt.card, effect.amount);
+        if (effect.direct && tgt && tgt.type === 'unit') {
+          // 直接HPを減らす経路（被ダメ時リスナーを再誘発しない。c74メガイラ）
+          if (checkShield(tgt.card)) {
+            if (effect.shieldLog) addLog(effect.shieldLog, effect.logClass || 'damage');
+            logSuppressed = true;
+          } else {
+            tgt.card.currentHp -= effect.amount;
+            cleanDeadUnits();
+          }
+        }
+        else if (tgt && tgt.type === 'unit') dealDamageToUnit(tgt.card, effect.amount);
         else if (tgt && tgt.type === 'face') dealDamage(tgt.pl, effect.amount);
         break;
       case 'heal':
         if (tgt && tgt.type === 'unit') {
           tgt.card.currentHp = Math.min(tgt.card.hp, tgt.card.currentHp + effect.amount);
-          if (!(effect.target && effect.target.select === 'all')) {
+          if (!effect.quiet && !(effect.target && effect.target.select === 'all')) {
             addLog(`「${tgt.card.name}」${effect.amount}点回復`, 'heal');
           }
         } else if (tgt && tgt.type === 'face') {
@@ -854,7 +906,13 @@ function applyDeclaredEffect(pl, source, effect, target) {
         }
         break;
       case 'draw':
-        for (let i = 0; i < (effect.amount || 1); i++) drawCard(pl);
+        if (effect.pop) {
+          // デッキ末尾から引く従来経路（c95マーリン。デッキ切れ・手札上限の処理なし）
+          if (pl.deck.length > 0) pl.hand.push(pl.deck.pop());
+          else logSuppressed = true;
+        } else {
+          for (let i = 0; i < (effect.amount || 1); i++) drawCard(pl);
+        }
         break;
       case 'buff':
         if (tgt && tgt.type === 'unit') {
@@ -871,14 +929,17 @@ function applyDeclaredEffect(pl, source, effect, target) {
       case 'summon':
         if (effect.token) {
           const count = effect.count || 1;
-          let spawned = 0;
+          // copyOf: 既存カード定義のコピーを召喚（c53グリフォン）
+          const tpl = effect.token.copyOf
+            ? {...ALL_CARDS.find(c => c.id === effect.token.copyOf), cost: 0}
+            : {...effect.token, type: 'ユニット', cost: 0, trigger: '', effect: '', aiRole: ''};
           for (let i = 0; i < count; i++) {
             if (pl.field.length >= 5) break;
-            spawnToken(pl, {...effect.token, type: 'ユニット', cost: 0, trigger: '', effect: '', aiRole: ''});
-            spawned++;
+            spawnToken(pl, tpl);
+            spawnedCount++;
           }
-          if (effect.logBurned && spawned < count) {
-            addLog(effect.logBurned.replace('{burned}', count - spawned), 'damage');
+          if (effect.logBurned && spawnedCount < count) {
+            addLog(effect.logBurned.replace('{burned}', count - spawnedCount), 'damage');
           }
         }
         break;
@@ -929,21 +990,58 @@ function applyDeclaredEffect(pl, source, effect, target) {
         }
         break;
       case 'sleep':
-        if (tgt && tgt.type === 'unit' && !checkShield(tgt.card)) {
+        if (tgt && tgt.type === 'unit') {
+          if (checkShield(tgt.card)) { logSuppressed = true; break; }
           tgt.card.sleeping = true;
           tgt.card.hasAttacked = true;
         }
         break;
+      case 'reduceHighestHandCost': {
+        if (pl.hand.length === 0) { logSuppressed = true; break; }
+        const maxCost = Math.max(...pl.hand.map(c => c.cost));
+        const handTarget = pl.hand.find(c => c.cost === maxCost);
+        handTarget.cost = Math.max(0, handTarget.cost - (effect.amount || 0));
+        logTargetName = handTarget.name;
+        if (pl === G.player) renderHand();
+        break;
+      }
+      case 'swapSelfStats': {
+        if (!source) { logSuppressed = true; break; }
+        const tmpAtk = source.currentAtk;
+        source.currentAtk = source.currentHp;
+        source.currentHp = tmpAtk;
+        source.hp = source.currentHp; // 基準HPも同期（最大HPとして扱う）
+        break;
+      }
     }
   });
   // ログ：全体対象は対象0でも従来通り出す。単体対象は対象がいたときだけ出す
   const logTarget = targets.find(tgt => tgt && tgt.type === 'unit');
-  const shouldLog = effect.log && (targets.length > 0 || (effect.target && effect.target.select === 'all'));
-  if (shouldLog && !(effect.log.includes('{target}') && !logTarget)) {
-    addLog(effect.log.replace('{target}', logTarget ? logTarget.card.name : '')
+  const rawLog = effect.logByOwner
+    ? (pl === G.player ? effect.logByOwner.player : effect.logByOwner.enemy)
+    : (effect.logSpawned && spawnedCount > 0 ? effect.logSpawned : effect.log);
+  const shouldLog = rawLog && !logSuppressed &&
+    (targets.length > 0 || (effect.target && effect.target.select === 'all'));
+  if (shouldLog && !(rawLog.includes('{target}') && !logTarget && !logTargetName)) {
+    addLog(rawLog.replace('{target}', logTargetName || (logTarget ? logTarget.card.name : ''))
       .replace('{source}', source ? source.name : '')
-      .replace('{deck}', pl.deck.length), effect.logClass || 'important');
+      .replace('{deck}', pl.deck.length)
+      .replace('{owner}', pl === G.player ? 'あなた' : 'AI')
+      .replace('{aiPrefix}', pl === G.player ? '' : 'AI：')
+      .replace('{caster}', target && target.pl ? (target.pl === G.player ? 'あなた' : 'AI') : '')
+      .replace('{spawned}', spawnedCount)
+      .replace('{atk}', source ? source.currentAtk : '')
+      .replace('{hp}', source ? source.currentHp : ''), effect.logClass || 'important');
   }
+  // ATK/HP入替でHP0になった場合の死亡処理（c93ミルメコレオ）
+  if (effect.kind === 'swapSelfStats' && source && source.currentHp <= 0 &&
+      pl.field.some(c => c.uid === source.uid)) {
+    onCardLeaveField(pl, source.uid);
+    pl.field = pl.field.filter(c => c.uid !== source.uid);
+    addLog(`${source.name}はHP0で死亡`, 'damage');
+    triggerDeathrattle(source, pl);
+  }
+  if (effect.renderAfter) renderAll();
 }
 
 // trigger に合う宣言があれば実行して true、なければ false（従来経路へ）
@@ -964,7 +1062,7 @@ function needsTarget(card) {
     }
     return true;
   }
-  if (hasDeclaredEffects(card)) return false;
+  if (hasDeclaredEffects(card, 'play') || hasDeclaredEffects(card, 'battlecry')) return false;
   if (card.type === 'ユニット') {
     if (card.trigger === '登場時' && card.effect.includes('相手')) {
       return true;
@@ -1193,17 +1291,12 @@ function executePlayCard(pl, handIdx, target) {
 }
 
 function applyShrineEffect(pl, bc, card, isPlayer) {
-  switch(card.id) {
-    // c12 (ホーリーベル +1/+1) is a continuous aura - handled in getAuraBonus
-    // c53: 永続展開陣地（相手ターン終了時のみ発動、登場時効果なし）
-    case 'c60': // 騒乱スタンピード：オーラで常時+3/貫通付与（登場時の直接書き込みは行わない）
-      addLog('騒乱スタンピード設置：自軍全体に貫通＋ATK+3（常時オーラ）', 'important');
-      break;
-    case 'c79': // 魔力溢れる遺跡：手札コスト半減オーラ
-      addLog('魔力の源泉設置：互いの手札コストが半分になった', 'important');
-      renderHand();
-      break;
-  }
+  // オーラ陣地の設置ログは宣言（logOnPlay）から出す。効果自体は getAuraBonus /
+  // isManaAuraActive が宣言を読んで常時適用する
+  getCardEffects(card, 'aura').forEach(e => {
+    if (e.logOnPlay) addLog(e.logOnPlay, 'important');
+    if (e.manaHalf) renderHand(); // 手札コスト表示を更新
+  });
 }
 
 function applyBattlecry(pl, bc, card, target, isPlayer) {
@@ -1269,7 +1362,6 @@ function applyBattlecry(pl, bc, card, target, isPlayer) {
 function applySpell(pl, card, target, isPlayer) {
   if (runDeclaredEffects(pl, card, 'play', target)) return;
   const opp = isPlayer ? G.enemy : G.player;
-  const targetPl = (target && target.type === 'ally') ? pl : opp;
 
   switch(card.id) {
     case 'c52': // 全破壊（障壁持ちは無効化）
@@ -1488,11 +1580,6 @@ function spawnToken(pl, tpl) {
   bc._owner = pl;
   pl.field.push(bc);
   onCardEnterField(pl, bc);
-}
-
-function makeToken(stat) {
-  const [a,h] = stat.split('/').map(Number);
-  return {id:'tok_'+stat, name:stat+'トークン', type:'ユニット', cost:0, atk:a, hp:h, keyword:'', trigger:'', effect:''};
 }
 
 function applyHeal(pl, amount, source) {
@@ -2105,29 +2192,4 @@ function executeSigil(target) {
   }
 
   renderSigilResult(sigilSnap);
-}
-
-// ===== ターン終了（btn-end-turnから呼ばれる） =====
-// ui.jsがこの関数名を呼んでいる場合のエントリーポイント
-function endTurn() {
-  if (!G || !G.isPlayerTurn || G.gameOver) return;
-
-  if (G.onlineMode) {
-    // オンライン時はonline.jsのplayerEndTurnOnlineに委譲
-    playerEndTurnOnline();
-    return;
-  }
-
-  // AI戦：ターン終了処理をここで実行
-  triggerEndOfTurn(G.player);
-  triggerOppEndOfTurn(G.enemy);
-  cleanDeadUnits();
-  checkHp(G.player); checkHp(G.enemy);
-  if (G.gameOver) return;
-
-  G.selectedCard = null;
-  G.phase = 'main';
-  G.isPlayerTurn = false;
-  G.turn++;
-  startTurn();
 }

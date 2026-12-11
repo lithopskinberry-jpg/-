@@ -250,7 +250,7 @@ function getAISpellTarget(card, ai, player) {
   const declared = getDeclaredAITarget(card, ai, player, 'easy');
   if (declared !== undefined) return declared;
   switch(card.id) {
-    case 'c71': case 'c73': {
+    case 'c71': {
       const t = player.field.filter(c => c.type === 'ユニット').sort((a,b) => b.currentAtk - a.currentAtk)[0];
       // 仕様決定：対象がいなければ本体に撃たず手札に残す
       return t ? {type:'unit', card:t} : null;
@@ -619,24 +619,7 @@ function getAINormalSpellTarget(card, ai, player) {
       return t ? { type:'unit', card:t } : null;
     }
 
-    // ===== 単体バフ =====
-
     // ===== 単体除去 =====
-    case 'c73': { // リリス：守護・障壁・高ATK優先
-      const t = player.field.filter(c => c.type === 'ユニット')
-        .sort((a,b) => {
-          const aScore = (a.keyword?.includes('守護')?3:0) + (a.keyword?.includes('障壁')?2:0) + (a.currentAtk||0);
-          const bScore = (b.keyword?.includes('守護')?3:0) + (b.keyword?.includes('障壁')?2:0) + (b.currentAtk||0);
-          return bScore - aScore;
-        })[0];
-      return t ? { type:'unit', card:t } : null;
-    }
-    case 'c97': { // サキュバス：キーワード持ちの敵ユニット優先、なければATK高い敵ユニット
-      const withKw = player.field.filter(c => c.type === 'ユニット' && c.keyword);
-      const t = (withKw.length > 0 ? withKw : player.field.filter(c => c.type === 'ユニット'))
-        .sort((a,b) => b.currentAtk - a.currentAtk)[0];
-      return t ? { type:'unit', card:t } : null;
-    }
     case 'c78': { // 生命の冒涜：最高ATK敵、なければ自分の最低コストユニット
       const strongEnemy = player.field.filter(c => c.type === 'ユニット').sort((a,b) => b.currentAtk - a.currentAtk)[0];
       if (strongEnemy) return { type:'unit', card: strongEnemy };
@@ -644,16 +627,12 @@ function getAINormalSpellTarget(card, ai, player) {
       return weakAlly ? { type:'unit', card: weakAlly } : null;
     }
 
-    // ===== 陣地破壊 =====
-
     // ===== 鏡写し =====
     case 'c90': { // HPがATKより高い敵を弱体化
       const t = player.field.filter(c => c.type === 'ユニット' && c.currentHp > c.currentAtk)
         .sort((a,b) => (b.currentHp - b.currentAtk) - (a.currentHp - a.currentAtk))[0];
       return t ? { type:'unit', card:t } : null;
     }
-
-    // ===== フィニッシャー =====
 
     // ===== 全体除去 =====
     case 'c52': case 'c86': { // ラグナロク・ハルマゲドン：相手盤面が自分より強い時のみ
