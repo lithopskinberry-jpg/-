@@ -1,7 +1,7 @@
 {
   "name": "Card Duel",
   "short_name": "DCG",
-  "start_url": "./dcg_new.html",
+  "start_url": "./dcg.html",
   "display": "standalone",
   "background_color": "#0a0e1a",
   "theme_color": "#0a0e1a",

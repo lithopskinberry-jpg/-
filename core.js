@@ -663,8 +663,11 @@ function showCardConfirm(handIdx) {
           G.multiTargetStore = {card, handIdx, needed: 2, selected: []};
           updateTargetPrompt(card);
           document.getElementById('ctrl-status').textContent = '敵ユニットを最大2体選択（ウィリー・ウィンキー）';
-          document.getElementById('btn-confirm-multi').style.display = 'inline-block';
-          document.getElementById('btn-confirm-multi').onclick = () => confirmMultiTarget();
+          setConfirmMultiVisible(true);
+          ['btn-confirm-multi', 'btn-confirm-multi-prompt'].forEach(id => {
+            const btn = document.getElementById(id);
+            if (btn) btn.onclick = () => confirmMultiTarget();
+          });
           renderAll();
         }
       } else {
@@ -686,7 +689,7 @@ function cancelCardSelection() {
   G.selectedCard = null;
   G.phase = 'main';
   G.multiTargetStore = null;
-  document.getElementById('btn-confirm-multi').style.display = 'none';
+  setConfirmMultiVisible(false);
   document.getElementById('card-confirm-bar').classList.remove('active');
   clearTargetPrompt();
   showCardDetail(null);
@@ -700,7 +703,7 @@ function confirmMultiTarget() {
   // 選択済みターゲットをまとめてapplyBattlecryへ渡す
   G.multiTargetStore = null;
   G.phase = 'main';
-  document.getElementById('btn-confirm-multi').style.display = 'none';
+  setConfirmMultiVisible(false);
   clearTargetPrompt();
   executePlayCard(G.player, handIdx, {type:'multi', targets: selected});
 }
@@ -770,20 +773,33 @@ function needsTarget(card) {
   return false;
 }
 
+// 対象選択の「決定」「キャンセル」は下部バー用と target-prompt 用の2組があるため、
+// 表示とクリック処理を両方にそろえる（target-prompt は現在CSSで非表示固定）
+function setConfirmMultiVisible(visible) {
+  ['btn-confirm-multi', 'btn-confirm-multi-prompt'].forEach(id => {
+    const btn = document.getElementById(id);
+    if (btn) btn.style.display = visible ? 'inline-block' : 'none';
+  });
+}
+
+function setCancelTargetVisible(visible) {
+  ['btn-cancel-target', 'btn-cancel-target-prompt'].forEach(id => {
+    const btn = document.getElementById(id);
+    if (btn) btn.style.display = visible ? 'inline-block' : 'none';
+  });
+}
+
 function updateTargetPrompt(card) {
   document.getElementById('ctrl-status').textContent = `対象を選択 (${card.name})`;
   document.getElementById('ctrl-status').style.color = 'var(--gold)';
-  const cancelBtn = document.getElementById('btn-cancel-target');
-  if (cancelBtn) cancelBtn.style.display = 'inline-block';
+  setCancelTargetVisible(true);
 }
 
 function clearTargetPrompt() {
   document.getElementById('ctrl-status').textContent = 'カードを選択';
   document.getElementById('ctrl-status').style.color = '';
-  const cancelBtn = document.getElementById('btn-cancel-target');
-  if (cancelBtn) cancelBtn.style.display = 'none';
-  const confirmBtn = document.getElementById('btn-confirm-multi');
-  if (confirmBtn) confirmBtn.style.display = 'none';
+  setCancelTargetVisible(false);
+  setConfirmMultiVisible(false);
 }
 
 function executePlayCard(pl, handIdx, target) {
@@ -1879,8 +1895,7 @@ function useSigil() {
     G.selectedCard = null;
     document.getElementById('ctrl-status').textContent = `シジル対象を選択 (${hp.name})`;
     document.getElementById('ctrl-status').style.color = 'var(--gold)';
-    const cancelBtn = document.getElementById('btn-cancel-target');
-    if (cancelBtn) cancelBtn.style.display = 'inline-block';
+    setCancelTargetVisible(true);
     renderAll();
     return;
   }

@@ -714,7 +714,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('btn-end-turn').onclick = () => {
     if (G.isPlayerTurn && !G.gameOver) endTurn();
   };
-  document.getElementById('btn-cancel-target').onclick = () => {
+  const cancelTargetHandler = () => {
     G.phase = 'main';
     G.selectedCard = null;
     G.targetingMode = null;
@@ -723,6 +723,11 @@ document.addEventListener('DOMContentLoaded', () => {
     document.getElementById('card-confirm-bar').classList.remove('active');
     renderAll();
   };
+  // 下部バー用と target-prompt 用の両方に同じ処理を付ける
+  ['btn-cancel-target', 'btn-cancel-target-prompt'].forEach(id => {
+    const btn = document.getElementById(id);
+    if (btn) btn.onclick = cancelTargetHandler;
+  });
   document.getElementById('btn-sigil').onclick = useSigil;
   document.getElementById('btn-restart').onclick = () => {
     document.getElementById('game-overlay').classList.remove('active');
