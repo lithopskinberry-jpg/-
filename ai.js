@@ -34,7 +34,7 @@ function aiAct() {
 
   if (playable.length > 0) {
     // Easy AI：相手フィールドにアラクネがいるとき、HP2以下のユニットは召喚しない
-    const playerHasArakne = player.field.some(c => c.id === 'c92' && c.effect !== '【無効化済み】');
+    const playerHasArakne = player.field.some(c => c.aiRole === 'trap' && c.effect !== '【無効化済み】');
 
     // 実際に使えるカード（スペルはターゲットが存在するもの・今ターンスキップ済みを除く）を先頭から探す
     const skipSet = G.aiSkipCards || new Set();
@@ -68,13 +68,6 @@ function aiAct() {
         }
       } else if (hasDeclaredEffects(c, 'battlecry')) {
         target = getDeclaredBattlecryTarget(c, ai, player, 'easy');
-      } else if (c.id === 'c82') { // ウィリー・ウィンキー：プレイヤーユニット2体を睡眠
-        const targets82 = player.field.filter(u => u.type === 'ユニット').sort((a,b) => b.currentAtk - a.currentAtk);
-        if (targets82.length >= 2) {
-          target = { type:'multi', targets: [{card: targets82[0]}, {card: targets82[1]}] };
-        } else if (targets82.length === 1) {
-          target = { type:'unit', card: targets82[0] };
-        }
       } else if (c.type === 'ユニット' && c.trigger === '登場時' && c.effect.includes('相手')) {
         target = {type: 'face'};
       } else if (c.type === 'ユニット' && c.trigger === '登場時' && c.effect.includes('敵ユニット一体')) {
@@ -219,6 +212,31 @@ function getDeclaredAITarget(card, ai, player, difficulty) {
       const t = player.field.filter(c => c.type === '陣地')[0];
       return t ? {type: 'unit', card: t} : null;
     }
+    case 'boardClearStrongerOrNull': {
+      // 全体破壊（c52/c86）：相手の盤面が自分より強い時だけ使う
+      const myPow = allyUnits.reduce((s, u) => s + u.currentAtk + u.currentHp, 0);
+      const oppPow = enemyUnits.reduce((s, u) => s + u.currentAtk + u.currentHp, 0);
+      return oppPow > myPow ? {type: 'face'} : null;
+    }
+    case 'shieldedOrHighestAtkEnemyOrNull': {
+      // c80アヌビスの天秤：障壁持ちを優先、なければ最高ATK
+      const shielded = enemyUnits.filter(c => c.keyword && c.keyword.includes('障壁') && !c.shieldBroken)
+        .sort((a, b) => b.currentAtk - a.currentAtk)[0];
+      const t = shielded || byHighestAtk;
+      return t ? {type: 'unit', card: t} : null;
+    }
+    case 'destroyTransformTargetOrNull': {
+      // c78生命の冒涜：最高ATKの敵を優先、なければ自分の最低コストユニット
+      if (byHighestAtk) return {type: 'unit', card: byHighestAtk};
+      const weakAlly = [...allyUnits].sort((a, b) => a.cost - b.cost)[0];
+      return weakAlly ? {type: 'unit', card: weakAlly} : null;
+    }
+    case 'swapStatsEnemyOrNull': {
+      // c90鏡写し：HPがATKより高い敵ユニットを弱体化
+      const t = enemyUnits.filter(c => c.currentHp > c.currentAtk)
+        .sort((a, b) => (b.currentHp - b.currentAtk) - (a.currentHp - a.currentAtk))[0];
+      return t ? {type: 'unit', card: t} : null;
+    }
     case 'lethalFaceOrNull': {
       const fieldAtk = ai.field.filter(c => c.type === 'ユニット').reduce((sum, u) => sum + u.currentAtk, 0);
       return (fieldAtk + effect.amount >= player.hp) ? {type: 'face'} : null;
@@ -237,6 +255,15 @@ function getDeclaredBattlecryTarget(card, ai, player, difficulty) {
   if (!effect.target || effect.target.select !== 'choose') return null;
   const enemyUnits = player.field.filter(c => c.type === 'ユニット');
   const policy = effect.ai && effect.ai[difficulty];
+  if (policy === 'multiHighestAtk') {
+    // 複数対象（c82）：ATK高い順に count 体。1体なら単体、0体なら対象なし
+    const sorted = [...enemyUnits].sort((a, b) => b.currentAtk - a.currentAtk);
+    const count = effect.target.count || 2;
+    if (sorted.length >= 2) {
+      return {type: 'multi', targets: sorted.slice(0, count).map(card => ({card}))};
+    }
+    return sorted.length === 1 ? {type: 'unit', card: sorted[0]} : null;
+  }
   let t = null;
   if (policy === 'weakestEnemyOrFace') {
     t = [...enemyUnits].sort((a, b) => a.currentHp - b.currentHp)[0];
@@ -247,50 +274,9 @@ function getDeclaredBattlecryTarget(card, ai, player, difficulty) {
 }
 
 function getAISpellTarget(card, ai, player) {
+  // 全スペル宣言済み（移行第四弾で完了）。対象は宣言の ai ポリシーで決まる
   const declared = getDeclaredAITarget(card, ai, player, 'easy');
-  if (declared !== undefined) return declared;
-  switch(card.id) {
-    case 'c71': {
-      const t = player.field.filter(c => c.type === 'ユニット').sort((a,b) => b.currentAtk - a.currentAtk)[0];
-      // 仕様決定：対象がいなければ本体に撃たず手札に残す
-      return t ? {type:'unit', card:t} : null;
-    }
-    case 'c80': { // アヌビスの天秤：最高ATKの敵ユニットを狙う（障壁持ちを優先）
-      const shielded80 = player.field.filter(c => c.type === 'ユニット' && c.keyword?.includes('障壁') && !c.shieldBroken);
-      if (shielded80.length) return {type:'unit', card: shielded80.sort((a,b) => b.currentAtk - a.currentAtk)[0]};
-      const t80 = player.field.filter(c => c.type === 'ユニット').sort((a,b) => b.currentAtk - a.currentAtk)[0];
-      return t80 ? {type:'unit', card:t80} : null;
-    }
-    case 'c78': { // 生命の冒涜：最高ATKの敵ユニットを優先、なければ自分の最低コストユニット
-      const strongEnemy = player.field.filter(c => c.type === 'ユニット').sort((a,b) => b.currentAtk - a.currentAtk)[0];
-      if (strongEnemy) return {type:'unit', card: strongEnemy};
-      const weakAlly = ai.field.filter(c => c.type === 'ユニット').sort((a,b) => a.cost - b.cost)[0];
-      return weakAlly ? {type:'unit', card: weakAlly} : null;
-    }
-    case 'c86': { // ハルマゲドン：相手の盤面が自分より強い時だけ使う
-      const myPow   = ai.field.filter(c => c.type === 'ユニット').reduce((s,u) => s + u.currentAtk + u.currentHp, 0);
-      const oppPow  = player.field.filter(c => c.type === 'ユニット').reduce((s,u) => s + u.currentAtk + u.currentHp, 0);
-      return oppPow > myPow ? {type:'face'} : null;
-    }
-    case 'c90': { // 鏡写し：HPが最も高い（ATKより高い）敵ユニットを狙う
-      const t90 = player.field.filter(c => c.type === 'ユニット' && c.currentHp > c.currentAtk)
-        .sort((a, b) => (b.currentHp - b.currentAtk) - (a.currentHp - a.currentAtk))[0];
-      return t90 ? {type:'unit', card:t90} : null;
-    }
-    case 'c52': { // ラグナロク：仕様決定（Easy空撃ち防止）相手盤面が強い時だけ
-      const myPow   = ai.field.filter(c => c.type === 'ユニット').reduce((s,u) => s + u.currentAtk + u.currentHp, 0);
-      const oppPow  = player.field.filter(c => c.type === 'ユニット').reduce((s,u) => s + u.currentAtk + u.currentHp, 0);
-      return oppPow > myPow ? {type:'face'} : null;
-    }
-    case 'c72': case 'c81': // 蒼波・メイルシュトローム：敵ユニットがいないときは使わない
-      return player.field.some(c => c.type === 'ユニット') ? {type:'face'} : null;
-    case 'c99': { // 奪取：敵ユニットがいなければ使わない
-      const t = player.field.filter(c => c.type === 'ユニット').sort((a,b) => b.currentAtk - a.currentAtk)[0];
-      return t ? {type:'unit', card:t} : null;
-    }
-    // c62: ジャーンの書はターゲット不要（AI処理はapplySpell内で完結）
-    default: return {type:'face'};
-  }
+  return declared !== undefined ? declared : {type: 'face'};
 }
 
 // ===== NORMAL AI =====
@@ -340,19 +326,19 @@ function aiCardValue(card, ai, player) {
     if (enemyCount === 0) val -= 8;
   }
 
-  // ハルマゲドン(c86)：相手の盤面が強いほど価値上昇、自分の盤面が多いほど下げる
-  if (card.id === 'c86') {
-    const myUnits   = ai.field.filter(c => c.type === 'ユニット').length;
-    const myShrines = ai.field.filter(c => c.type === '陣地').length;
-    val -= (myUnits + myShrines) * 2; // 自分の盤面破壊コスト
+  // 自分の盤面も巻き込む全体破壊（c86ハルマゲドン）：自分の盤面が多いほど価値を下げる
+  const ownFieldPenalty = (getCardEffects(card, 'play')[0] || {}).aiOwnFieldPenalty;
+  if (ownFieldPenalty) {
+    val -= ai.field.length * ownFieldPenalty; // 自分の盤面破壊コスト
   }
 
-  // 魔女の工房(c85)：手札に高コストカードがあるほど価値上昇
-  if (card.id === 'c85') {
+  // 手札の高コストカードと相性がいいカード（c85魔女の工房：宣言 aiHandCostValue）
+  const handCostValue = getCardEffects(card).map(e => e.aiHandCostValue).find(Boolean);
+  if (handCostValue) {
     const maxHandCost = ai.hand.length > 0 ? Math.max(...ai.hand.map(c => c.cost)) : 0;
-    if (maxHandCost >= 7) val += 4;
-    else if (maxHandCost >= 5) val += 2;
-    else val -= 4; // 軽いカードしかなければ価値低
+    if (maxHandCost >= handCostValue.threshold) val += handCostValue.bonus;
+    else if (maxHandCost >= handCostValue.midThreshold) val += handCostValue.midBonus;
+    else val += handCostValue.penalty; // 軽いカードしかなければ価値低
   }
 
   // === 盤面状況による汎用補正 ===
@@ -402,7 +388,7 @@ function aiCardValue(card, ai, player) {
 // Normal AI のカード選択：価値順にプレイ
 function aiNormalPickCard(ai, player) {
   const fieldFull = ai.field.length >= 5;
-  const playerHasArakne = player.field.some(c => c.id === 'c92' && c.effect !== '【無効化済み】');
+  const playerHasArakne = player.field.some(c => c.aiRole === 'trap' && c.effect !== '【無効化済み】');
 
   // Normal AI アラクネ対応：除去札を最優先で探す
   if (playerHasArakne) {
@@ -410,15 +396,15 @@ function aiNormalPickCard(ai, player) {
       .map((c, i) => ({c, i}))
       .filter(({c}) => effectiveCost(c) <= ai.mana)
       .filter(({c}) => {
-        // アラクネを直接除去できるカード（単体除去スペル・ユニット）
-        if (c.id === 'c47' || c.id === 'c80' || c.id === 'c78') return true;
+        // アラクネを直接除去できるカード（宣言 aiRemoval：c47/c78/c80）
+        if (getCardEffects(c).some(e => e.aiRemoval)) return true;
         if (c.type === 'スペル' && (c.effect.includes('破壊') || c.effect.includes('全体'))) return true;
         return false;
       });
     if (removalCards.length > 0) {
       // 除去カードが見つかればそれを最優先
       const pick = removalCards[0];
-      const target = getAINormalSpellTarget(pick.c, ai, player) || { type:'unit', card: player.field.find(c => c.id === 'c92') };
+      const target = getAINormalSpellTarget(pick.c, ai, player) || { type:'unit', card: player.field.find(c => c.aiRole === 'trap') };
       return { ...pick, val: 999, _arakneTarget: target };
     }
     // 除去札なし：HP3以上のユニットのみ出す（HP2以下はスキップ）
@@ -499,13 +485,6 @@ function aiActNormal() {
         }
       } else if (hasDeclaredEffects(c, 'battlecry')) {
         target = getDeclaredBattlecryTarget(c, ai, player, 'normal');
-      } else if (c.id === 'c82') { // ウィリー・ウィンキー：ATK高い順にプレイヤーユニット2体を睡眠
-        const targets82 = player.field.filter(u => u.type === 'ユニット').sort((a,b) => b.currentAtk - a.currentAtk);
-        if (targets82.length >= 2) {
-          target = { type:'multi', targets: [{card: targets82[0]}, {card: targets82[1]}] };
-        } else if (targets82.length === 1) {
-          target = { type:'unit', card: targets82[0] };
-        }
       } else if (c.type === 'ユニット' && c.trigger === '登場時' && c.effect.includes('相手')) {
         target = { type:'face' };
       } else if (c.type === 'ユニット' && c.trigger === '登場時' && c.effect.includes('敵ユニット一体')) {
@@ -604,55 +583,5 @@ function aiActNormal() {
 
 function getAINormalSpellTarget(card, ai, player) {
   const declared = getDeclaredAITarget(card, ai, player, 'normal');
-  if (declared !== undefined) return declared;
-  switch (card.id) {
-
-    // ===== 単体ダメージ =====
-    case 'c71': { // ダモクレスの剣：ATKが高い敵ほど効率が高い
-      const t = player.field.filter(c => c.type === 'ユニット').sort((a,b) => b.currentAtk - a.currentAtk)[0];
-      return t ? { type:'unit', card:t } : null;
-    }
-    case 'c80': { // アヌビスの天秤：障壁持ちを優先、なければ最高ATK
-      const shielded = player.field.filter(c => c.type === 'ユニット' && c.keyword?.includes('障壁') && !c.shieldBroken);
-      if (shielded.length) return { type:'unit', card: shielded.sort((a,b) => b.currentAtk - a.currentAtk)[0] };
-      const t = player.field.filter(c => c.type === 'ユニット').sort((a,b) => b.currentAtk - a.currentAtk)[0];
-      return t ? { type:'unit', card:t } : null;
-    }
-
-    // ===== 単体除去 =====
-    case 'c78': { // 生命の冒涜：最高ATK敵、なければ自分の最低コストユニット
-      const strongEnemy = player.field.filter(c => c.type === 'ユニット').sort((a,b) => b.currentAtk - a.currentAtk)[0];
-      if (strongEnemy) return { type:'unit', card: strongEnemy };
-      const weakAlly = ai.field.filter(c => c.type === 'ユニット').sort((a,b) => a.cost - b.cost)[0];
-      return weakAlly ? { type:'unit', card: weakAlly } : null;
-    }
-
-    // ===== 鏡写し =====
-    case 'c90': { // HPがATKより高い敵を弱体化
-      const t = player.field.filter(c => c.type === 'ユニット' && c.currentHp > c.currentAtk)
-        .sort((a,b) => (b.currentHp - b.currentAtk) - (a.currentHp - a.currentAtk))[0];
-      return t ? { type:'unit', card:t } : null;
-    }
-
-    // ===== 全体除去 =====
-    case 'c52': case 'c86': { // ラグナロク・ハルマゲドン：相手盤面が自分より強い時のみ
-      const myPow  = ai.field.filter(c => c.type === 'ユニット').reduce((s,u) => s + u.currentAtk + u.currentHp, 0);
-      const oppPow = player.field.filter(c => c.type === 'ユニット').reduce((s,u) => s + u.currentAtk + u.currentHp, 0);
-      return oppPow > myPow ? { type:'face' } : null;
-    }
-
-    // ===== 全体ダメージ・全体デバフ：敵ユニットがいる時のみ =====
-    case 'c81': case 'c72':
-      return player.field.some(c => c.type === 'ユニット') ? { type:'face' } : null;
-
-    case 'c99': { // 奪取：最高ATKの敵ユニット、いなければ不使用
-      const t = player.field.filter(c => c.type === 'ユニット').sort((a,b) => b.currentAtk - a.currentAtk)[0];
-      return t ? { type:'unit', card:t } : null;
-    }
-
-    // ===== ターゲット不要系（ドロー・マナ・全体バフ・トークンなど） =====
-    default:
-      return { type:'face' };
-  }
+  return declared !== undefined ? declared : {type: 'face'};
 }
-

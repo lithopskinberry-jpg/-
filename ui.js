@@ -4,7 +4,7 @@
 // ===== TARGET CLICKING =====
 function onClickTarget(target) {
   if (G.phase === 'multi-targeting') {
-    // 複数ターゲット選択モード（c82 ウィリー・ウィンキー）
+    // 複数ターゲット選択モード（宣言 target.count > 1。c82ウィリー・ウィンキー）
     if (!G.multiTargetStore || target.type !== 'unit') return;
     const store = G.multiTargetStore;
     const alreadyIdx = store.selected.findIndex(t => t.card === target.card);
@@ -166,7 +166,7 @@ function renderField(elId, field, isPlayer) {
     if (card.type === 'ユニット' && card.keyword?.includes('守護')) cardEl.classList.add('has-guard');
     if (card.type === 'ユニット' && card.keyword?.includes('障壁') && !card.shieldBroken) cardEl.classList.add('has-barrier');
 
-    // 複数ターゲット選択モード（c82 ウィリー・ウィンキー）
+    // 複数ターゲット選択モード（宣言 target.count > 1。c82ウィリー・ウィンキー）
     if (!isPlayer && inMultiTargeting && card.type === 'ユニット') {
       cardEl.classList.add('targetable');
       // 選択済みならselectedクラスを付与
@@ -213,24 +213,10 @@ function renderField(elId, field, isPlayer) {
             }
           }
           if (isPlayer && card.type === 'ユニット') {
-            if (eff.includes('自ユニット一体') || G.phase === 'hero-targeting' || G.targetingMode?.card?.id === 'c90') {
+            if (eff.includes('自ユニット一体') || G.phase === 'hero-targeting') {
               cardEl.classList.add('targetable');
               cardEl.onclick = () => onClickTarget({type:'unit', card, isAlly: true});
             }
-          }
-        }
-        // アヌビスの天秤(c80)：敵ユニットのみ対象
-        if (G.targetingMode?.card?.id === 'c80') {
-          if (!isPlayer && card.type === 'ユニット') {
-            cardEl.classList.add('targetable');
-            cardEl.onclick = () => onClickTarget({type:'unit', card});
-          }
-        }
-        // 生命の冒涜(c78): 自分・相手どちらのユニットも対象
-        if (G.targetingMode?.card?.id === 'c78') {
-          if (card.type === 'ユニット') {
-            cardEl.classList.add('targetable');
-            cardEl.onclick = () => onClickTarget({type:'unit', card});
           }
         }
       }

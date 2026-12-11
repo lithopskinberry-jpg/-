@@ -41,20 +41,27 @@ function onCardEnterField(pl, bc) {
     }});
   });
 
-  // --- 個別処理で残すもの ---
-  // c42不死鳥の揺籃：HP0割り込み（敗北回避）。checkHp が戻り値 true で回避を判定するため
-  // 宣言エンジン（戻り値なし）には載せず個別登録する
-  if (bc.id === 'c42') {
+  // HP0割り込み（c42不死鳥の揺籃）：trigger:'hpZero' 宣言から登録する。
+  // checkHp が戻り値 true で敗北回避を判定するため、宣言エンジンではなく
+  // ここで戻り値付きリスナーとして登録する（数値・ログは宣言から読む）
+  getCardEffects(bc, 'hpZero').forEach(effect => {
     pl.hpZeroListeners.push({ uid, fn: () => {
       const idx = pl.field.findIndex(c => c.uid === uid);
       if (idx < 0) return false;
-      pl.hp = 5;
+      pl.hp = effect.amount;
       pl.field.splice(idx, 1);
       onCardLeaveField(pl, uid);
-      addLog(`不死鳥の揺籃発動：HPが5に回復！`, 'heal');
+      if (effect.log) addLog(effect.log, effect.logClass || 'heal');
       return true; // 敗北回避を呼び元に通知
     }});
-  }
+  });
+}
+
+// シジルコスト割引の宣言値（c100天魔の魔女 kind:'sigilChange' の discount）。
+// 付与はエンジン側、解除は場を離れたとき／無効化されたときにここで読んで引く
+function getSigilDiscountAmount(card) {
+  const effect = getCardEffects(card).find(e => e.kind === 'sigilChange');
+  return effect ? (effect.discount || 0) : 0;
 }
 
 // ===== NULLIFY =====
@@ -64,13 +71,11 @@ function onCardEnterField(pl, bc) {
 // 今後このような即時加算型の永続効果を追加した場合は、このswitch内に解除処理を書く。
 function applyNullify(unit) {
   const ownerPl = G.player.field.includes(unit) ? G.player : G.enemy;
-  // 「場にある限り有効」な状態変数の解除
-  switch (unit.id) {
-    case 'c100': // 天魔の魔女：シジルコスト割引を解除
-      ownerPl.sigilDiscount = Math.max(0, (ownerPl.sigilDiscount || 0) - 2);
-      addLog('天魔の魔女の効果が無効化：シジルコストが元に戻った', 'damage');
-      break;
-    // 将来のカード追加時はここに case を追加する
+  // 「場にある限り有効」な状態変数の解除（宣言から読む）
+  const discount = getSigilDiscountAmount(unit);
+  if (discount > 0) {
+    ownerPl.sigilDiscount = Math.max(0, (ownerPl.sigilDiscount || 0) - discount);
+    addLog(`${unit.name}の効果が無効化：シジルコストが元に戻った`, 'damage');
   }
   // 無効化フラグを立てる（リスナー系はfn内のチェックで自動停止する）
   unit.keyword = '';
@@ -81,12 +86,13 @@ function applyNullify(unit) {
 
 // カードがフィールドから離れたとき、そのuidのリスナーをすべて解除する
 function onCardLeaveField(pl, uid) {
-  // 天魔の魔女(c100)が場を離れる場合、シジルコスト割引を解除（AI側も同じ）
+  // シジルコスト割引を持つカードが場を離れる場合、割引を解除（AI側も同じ）
   // 無効化済みの場合は applyNullify で解除済みなので二重に引かない
   const leaving = pl.field.find(c => c.uid === uid);
-  if (leaving && leaving.id === 'c100' && leaving.effect !== '【無効化済み】') {
-    pl.sigilDiscount = Math.max(0, (pl.sigilDiscount || 0) - 2);
-    addLog('天魔の魔女が場を離れた：シジルコストが元に戻った', 'damage');
+  const leavingDiscount = leaving ? getSigilDiscountAmount(leaving) : 0;
+  if (leaving && leavingDiscount > 0 && leaving.effect !== '【無効化済み】') {
+    pl.sigilDiscount = Math.max(0, (pl.sigilDiscount || 0) - leavingDiscount);
+    addLog(`${leaving.name}が場を離れた：シジルコストが元に戻った`, 'damage');
   }
   pl.sotListeners           = pl.sotListeners.filter(l => l.uid !== uid);
   pl.eotListeners           = pl.eotListeners.filter(l => l.uid !== uid);

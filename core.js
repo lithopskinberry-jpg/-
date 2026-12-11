@@ -652,10 +652,11 @@ function showCardConfirm(handIdx) {
 
   label.textContent = `「${card.name}」(${effectiveCost(card)}マナ)`;
   const fieldFull = (card.type === 'ユニット' || card.type === '陣地') && G.player.field.length >= 5;
-  // c61(万陣破)：どちらの場にも陣地がなければ使用不可
-  const noFieldTarget = card.id === 'c61' &&
-    !G.player.field.some(c => c.type === '陣地') &&
-    !G.enemy.field.some(c => c.type === '陣地');
+  // 陣地対象で候補なしなら使用不可（c61万陣破：宣言 zone:'shrine' + skipIfNoCandidate）
+  const confirmChoose = getChooseEffect(card);
+  const noFieldTarget = !!(confirmChoose && confirmChoose.target.zone === 'shrine' &&
+    confirmChoose.target.skipIfNoCandidate &&
+    declaredTargetCandidates(confirmChoose).length === 0);
   const canPlay = effectiveCost(card) <= G.player.mana && !fieldFull && !noFieldTarget;
   playBtn.disabled = !canPlay;
   playBtn.textContent = !canPlay && fieldFull ? 'フィールド満員'
@@ -667,17 +668,18 @@ function showCardConfirm(handIdx) {
     if ((card.type === 'ユニット' || card.type === '陣地') && G.player.field.length >= 5) return;
     bar.classList.remove('active');
     if (needsTarget(card)) {
-      // c82(ウィリー・ウィンキー)：複数ターゲット選択モード
-      if (card.id === 'c82') {
+      // 複数ターゲット選択モード（宣言 target.count > 1。c82ウィリー・ウィンキー）
+      const chooseEff = getChooseEffect(card);
+      if (chooseEff && (chooseEff.target.count || 1) > 1) {
         const enemyUnits = G.enemy.field.filter(c => c.type === 'ユニット');
         if (enemyUnits.length === 1) {
           // 敵ユニットが1体だけなら即実行
           executePlayCard(G.player, handIdx, null);
         } else {
           G.phase = 'multi-targeting';
-          G.multiTargetStore = {card, handIdx, needed: 2, selected: []};
+          G.multiTargetStore = {card, handIdx, needed: chooseEff.target.count, selected: []};
           updateTargetPrompt(card);
-          document.getElementById('ctrl-status').textContent = '敵ユニットを最大2体選択（ウィリー・ウィンキー）';
+          document.getElementById('ctrl-status').textContent = `敵ユニットを最大${chooseEff.target.count}体選択（${card.name}）`;
           setConfirmMultiVisible(true);
           ['btn-confirm-multi', 'btn-confirm-multi-prompt'].forEach(id => {
             const btn = document.getElementById(id);
@@ -711,7 +713,7 @@ function cancelCardSelection() {
   renderAll();
 }
 
-// 複数ターゲット選択の「決定」処理（ウィリー・ウィンキー c82）
+// 複数ターゲット選択の「決定」処理（宣言 target.count > 1 のカード）
 function confirmMultiTarget() {
   if (!G.multiTargetStore) return;
   const {card, handIdx, selected} = G.multiTargetStore;
@@ -833,6 +835,19 @@ function resolveDeclaredTargets(pl, source, effect, target) {
   }
 
   if (t.select === 'choose') {
+    // 複数対象（c82）：選択済みリストをそのまま使う。未選択なら宣言のフォールバック
+    if ((t.count || 1) > 1) {
+      if (target && target.type === 'multi' && target.targets && target.targets.length > 0) {
+        return target.targets.filter(x => x && x.card).map(x => ({type: 'unit', card: x.card}));
+      }
+      if (target && target.card) return [{type: 'unit', card: target.card}];
+      if (t.fallback === 'highestAtk') {
+        return opp.field.filter(c => c.type === 'ユニット')
+          .sort((a, b) => b.currentAtk - a.currentAtk)
+          .slice(0, t.count).map(card => ({type: 'unit', card}));
+      }
+      return [];
+    }
     if (target && target.card && (target.card.type === 'ユニット' || target.card.type === '陣地')) {
       const zoneOk = t.zone === 'unitOrShrine' ? true
         : t.zone === 'shrine' ? target.card.type === '陣地'
@@ -879,22 +894,37 @@ function applyDeclaredEffect(pl, source, effect, target) {
   let logSuppressed = false;   // 障壁で無効化されたとき等、メインログを出さない
   let logTargetName = null;    // kind側で決まる {target}（手札カード等）
   let spawnedCount = 0;
+  let logAmount = null;        // {amount}（対象依存のダメージ量など）
+  let swapBefore = null, swapAfter = null; // {beforeAtk} 等（c90鏡写し）
   targets.forEach(tgt => {
     switch (effect.kind) {
-      case 'damage':
+      case 'damage': {
+        // amountFrom:'targetAtk' は対象のATK（オーラ込み）と同値（c71ダモクレスの剣）
+        let dmgAmount = effect.amount;
+        if (effect.amountFrom === 'targetAtk' && tgt && tgt.type === 'unit') {
+          const ownerPl = G.player.field.includes(tgt.card) ? G.player : G.enemy;
+          dmgAmount = tgt.card.currentAtk + getAuraBonus(ownerPl).atk;
+          logAmount = dmgAmount;
+          if (dmgAmount <= 0) {
+            if (effect.logZero) addLog(effect.logZero, null);
+            logSuppressed = true;
+            break;
+          }
+        }
         if (effect.direct && tgt && tgt.type === 'unit') {
           // 直接HPを減らす経路（被ダメ時リスナーを再誘発しない。c74メガイラ）
           if (checkShield(tgt.card)) {
             if (effect.shieldLog) addLog(effect.shieldLog, effect.logClass || 'damage');
             logSuppressed = true;
           } else {
-            tgt.card.currentHp -= effect.amount;
+            tgt.card.currentHp -= dmgAmount;
             cleanDeadUnits();
           }
         }
-        else if (tgt && tgt.type === 'unit') dealDamageToUnit(tgt.card, effect.amount);
-        else if (tgt && tgt.type === 'face') dealDamage(tgt.pl, effect.amount);
+        else if (tgt && tgt.type === 'unit') dealDamageToUnit(tgt.card, dmgAmount);
+        else if (tgt && tgt.type === 'face') dealDamage(tgt.pl, dmgAmount);
         break;
+      }
       case 'heal':
         if (tgt && tgt.type === 'unit') {
           tgt.card.currentHp = Math.min(tgt.card.hp, tgt.card.currentHp + effect.amount);
@@ -994,6 +1024,10 @@ function applyDeclaredEffect(pl, source, effect, target) {
           if (checkShield(tgt.card)) { logSuppressed = true; break; }
           tgt.card.sleeping = true;
           tgt.card.hasAttacked = true;
+          if (effect.logPerTarget) {
+            addLog(effect.logPerTarget.replace('{target}', tgt.card.name), effect.logClass || 'damage');
+            logSuppressed = true; // メインログは出さない
+          }
         }
         break;
       case 'reduceHighestHandCost': {
@@ -1013,6 +1047,182 @@ function applyDeclaredEffect(pl, source, effect, target) {
         source.hp = source.currentHp; // 基準HPも同期（最大HPとして扱う）
         break;
       }
+      // ===== ここから特殊効果kind（移行第四弾）=====
+      // 型に収まらない効果は、カード定義の宣言からこのkind群を呼ぶ形に集約する。
+      // 処理順・ログ・障壁の扱いは個別処理時代のまま。
+      case 'destroyAll': {
+        // 全体破壊（c52ラグナロク scope:'units' / c86ハルマゲドン scope:'unitsAndShrines'）
+        // 障壁持ちは残る。死亡時トークンは残る（仕様決定）
+        const allPUnits = G.player.field.filter(c => c.type === 'ユニット');
+        const allEUnits = G.enemy.field.filter(c => c.type === 'ユニット');
+        const deadP = allPUnits.filter(u => !checkShield(u));
+        const deadE = allEUnits.filter(u => !checkShield(u));
+        deadP.forEach(u => { onCardLeaveField(G.player, u.uid); triggerDeathrattle(u, G.player); });
+        deadE.forEach(u => { onCardLeaveField(G.enemy, u.uid); triggerDeathrattle(u, G.enemy); });
+        if (effect.scope === 'unitsAndShrines') {
+          const pShrines = G.player.field.filter(c => c.type === '陣地');
+          const eShrines = G.enemy.field.filter(c => c.type === '陣地');
+          pShrines.forEach(s => onCardLeaveField(G.player, s.uid));
+          eShrines.forEach(s => onCardLeaveField(G.enemy, s.uid));
+          G.player.field = G.player.field.filter(c => c.type !== '陣地' && !deadP.includes(c));
+          G.enemy.field  = G.enemy.field.filter(c => c.type !== '陣地' && !deadE.includes(c));
+          renderHand(); // 魔力の源泉などが消えた場合コスト更新
+        } else {
+          G.player.field = G.player.field.filter(c => c.type !== 'ユニット' || !deadP.includes(c));
+          G.enemy.field  = G.enemy.field.filter(c => c.type !== 'ユニット' || !deadE.includes(c));
+        }
+        break;
+      }
+      case 'chainDamage': {
+        // 連続ダメージ（c72蒼波 1点×3 / c81メイルシュトローム 2点×4）
+        // 最もHPが低い敵ユニットを狙い、倒すたびに次へ移る。障壁は1回分を吸収
+        let remaining = effect.times || 1;
+        if (effect.logStart) addLog(effect.logStart, effect.logClass || 'damage');
+        while (remaining > 0) {
+          const hpBonus = getAuraBonus(opp).hp;
+          const chainTargets = opp.field.filter(c => c.type === 'ユニット');
+          if (chainTargets.length === 0) break;
+          const ct = chainTargets.reduce((a, b) => a.currentHp <= b.currentHp ? a : b);
+          if (ct.keyword && ct.keyword.includes('障壁') && !ct.shieldBroken) {
+            checkShield(ct);
+            remaining--;
+            if (effect.logShield) addLog(effect.logShield.replace('{target}', ct.name), effect.logClass || 'damage');
+          } else {
+            ct.currentHp -= effect.amount;
+            remaining--;
+            if (effect.logHit) addLog(effect.logHit.replace('{target}', ct.name).replace('{remaining}', remaining), effect.logClass || 'damage');
+            if (ct.currentHp + hpBonus <= 0) {
+              onCardLeaveField(opp, ct.uid);
+              triggerDeathrattle(ct, opp);
+              opp.field = opp.field.filter(c => c !== ct);
+              if (effect.logKill) addLog(effect.logKill.replace('{target}', ct.name), effect.logClass || 'damage');
+            }
+          }
+        }
+        break;
+      }
+      case 'damageThenDestroy': {
+        // c80アヌビスの天秤：1点ダメージ（障壁を剥がす）→障壁の有無に関わらず破壊
+        if (tgt && tgt.type === 'unit') {
+          const dt = tgt.card;
+          if (dt.keyword && dt.keyword.includes('障壁') && !dt.shieldBroken) {
+            checkShield(dt);
+            addLog(`「${dt.name}」の障壁がアヌビスの天秤を吸収`, 'damage');
+          } else {
+            dt.currentHp -= effect.amount || 1;
+            addLog(`「${dt.name}」に${effect.amount || 1}点ダメージ`, 'damage');
+          }
+          const ownerDt = G.enemy.field.includes(dt) ? G.enemy : G.player;
+          onCardLeaveField(ownerDt, dt.uid);
+          triggerDeathrattle(dt, ownerDt);
+          ownerDt.field = ownerDt.field.filter(c => c !== dt);
+          addLog(`「${dt.name}」を破壊`, 'damage');
+          renderAll();
+        }
+        break;
+      }
+      case 'destroyTransform': {
+        // c78生命の冒涜：ユニット破壊→破壊先の場にキメラトークン召喚
+        if (tgt && tgt.type === 'unit') {
+          const targetUnit = tgt.card;
+          const targetOwner = G.player.field.includes(targetUnit) ? G.player : G.enemy;
+          if (checkShield(targetUnit)) { logSuppressed = true; break; }
+          const x = Math.ceil(targetUnit.cost / 2);
+          addLog(`「${targetUnit.name}」を破壊`, 'damage');
+          onCardLeaveField(targetOwner, targetUnit.uid);
+          triggerDeathrattle(targetUnit, targetOwner);
+          targetOwner.field = targetOwner.field.filter(c => c !== targetUnit);
+          if (targetOwner.field.length < 5) {
+            const chimera = {
+              id: 'tok_c78', uid: Math.random(), name: 'キメラ',
+              type: 'ユニット', cost: x, atk: x, hp: x,
+              currentAtk: x, currentHp: x, keyword: '', trigger: '', effect: '', aiRole: '',
+              sleeping: true, hasAttacked: false // 仕様決定：他のトークンと同じく召喚酔いあり
+            };
+            targetOwner.field.push(chimera);
+            addLog(`${targetOwner === G.player ? 'あなた' : 'AI'}の場に${x}/${x}キメラ召喚`, 'important');
+          }
+          renderAll();
+        }
+        break;
+      }
+      case 'steal': {
+        // c99結束を破壊する話術：相手ユニット一体を自分の場に移し睡眠付与
+        let stealTarget = (tgt && tgt.type === 'unit') ? tgt.card : null;
+        if (!stealTarget) {
+          const candidates = opp.field.filter(c => c.type === 'ユニット');
+          if (candidates.length > 0) {
+            stealTarget = candidates.reduce((a, b) => (a.currentAtk >= b.currentAtk ? a : b));
+          }
+        }
+        if (stealTarget) {
+          if (checkShield(stealTarget)) { logSuppressed = true; break; }
+          if (pl.field.length >= 5) {
+            addLog('結束を破壊する話術：自分の場が満員のため移動できなかった', 'damage');
+            logSuppressed = true;
+            break;
+          }
+          const stealIdx = opp.field.indexOf(stealTarget);
+          if (stealIdx < 0) { logSuppressed = true; break; }
+          onCardLeaveField(opp, stealTarget.uid);
+          opp.field.splice(stealIdx, 1);
+          stealTarget.sleeping = true;
+          stealTarget.hasAttacked = true;
+          stealTarget.uid = Math.random(); // UIDを更新
+          pl.field.push(stealTarget);
+          onCardEnterField(pl, stealTarget);
+          addLog(`「${stealTarget.name}」を奪取！自分の場に移した（睡眠）`, 'important');
+          renderAll();
+        }
+        break;
+      }
+      case 'drawThenDiscard': {
+        // c62ジャーンの書：2ドローして1枚捨てる（プレイヤーは選択UI、AIは自動）
+        for (let i = 0; i < (effect.amount || 2); i++) drawCard(pl);
+        addLog(`${effect.amount || 2}枚ドロー`, 'important');
+        if (pl === G.player) {
+          G.discardMode = true;
+          G.phase = 'discard';
+          addLog('捨てるカードを選んでください', null);
+        } else if (pl.hand.length > 0) {
+          const discardIdx = pl.hand.reduce((mi, c, i) => c.cost < pl.hand[mi].cost ? i : mi, 0);
+          addLog(`AI：「${pl.hand[discardIdx].name}」を捨てた`, 'damage');
+          pl.hand.splice(discardIdx, 1);
+        }
+        break;
+      }
+      case 'nullify': {
+        // c73リリス full:true（完全無効化）/ c97サキュバス（キーワードのみ）
+        if (tgt && tgt.type === 'unit') {
+          if (checkShield(tgt.card)) { logSuppressed = true; break; }
+          if (effect.full) applyNullify(tgt.card);
+          else tgt.card.keyword = '';
+        }
+        break;
+      }
+      case 'swapStats': {
+        // c90鏡写し：対象ユニットのATKとHPを入れ替える（現在値ベース）
+        if (tgt && tgt.type === 'unit') {
+          swapBefore = { atk: tgt.card.currentAtk, hp: tgt.card.currentHp };
+          tgt.card.currentAtk = swapBefore.hp;
+          tgt.card.currentHp = swapBefore.atk;
+          swapAfter = { atk: tgt.card.currentAtk, hp: tgt.card.currentHp };
+        }
+        break;
+      }
+      case 'sigilChange': {
+        // c100天魔の魔女：登場時シジル変更＋場にいる限りコスト割引
+        // 割引の解除は onCardLeaveField / applyNullify が宣言（discount）を読んで行う
+        pl.sigilDiscount = (pl.sigilDiscount || 0) + (effect.discount || 0);
+        if (pl === G.player) {
+          addLog('天魔の魔女：シジルコストが2下がった', 'important');
+          showSigilChangeModal();
+        } else {
+          pl.sigil = {...SIGIL_LIST[0]}; // AI：burn固定
+          addLog('天魔の魔女：AIがシジルを変更した', 'important');
+        }
+        break;
+      }
     }
   });
   // ログ：全体対象は対象0でも従来通り出す。単体対象は対象がいたときだけ出す
@@ -1030,6 +1240,11 @@ function applyDeclaredEffect(pl, source, effect, target) {
       .replace('{aiPrefix}', pl === G.player ? '' : 'AI：')
       .replace('{caster}', target && target.pl ? (target.pl === G.player ? 'あなた' : 'AI') : '')
       .replace('{spawned}', spawnedCount)
+      .replace('{amount}', logAmount !== null ? logAmount : '')
+      .replace('{beforeAtk}', swapBefore ? swapBefore.atk : '')
+      .replace('{beforeHp}', swapBefore ? swapBefore.hp : '')
+      .replace('{afterAtk}', swapAfter ? swapAfter.atk : '')
+      .replace('{afterHp}', swapAfter ? swapAfter.hp : '')
       .replace('{atk}', source ? source.currentAtk : '')
       .replace('{hp}', source ? source.currentHp : ''), effect.logClass || 'important');
   }
@@ -1041,6 +1256,8 @@ function applyDeclaredEffect(pl, source, effect, target) {
     addLog(`${source.name}はHP0で死亡`, 'damage');
     triggerDeathrattle(source, pl);
   }
+  // ATK/HP入替でHP0になった場合の死亡処理（c90鏡写し。従来通り cleanDeadUnits）
+  if (effect.kind === 'swapStats') cleanDeadUnits();
   if (effect.renderAfter) renderAll();
 }
 
@@ -1057,22 +1274,18 @@ function needsTarget(card) {
   const chooseEffect = getChooseEffect(card);
   if (chooseEffect) {
     // 登場時の単体対象は、候補がいなければ対象選択を出さず効果をスキップする（従来通り）
-    if (chooseEffect.target.skipIfNoCandidate) {
+    // requireCandidate（対象必須スペル）も、候補がなければ対象選択を出さない
+    // （使用自体は executePlayCard 側でキャンセル・返金される。従来通り）
+    if (chooseEffect.target.skipIfNoCandidate || chooseEffect.target.requireCandidate) {
       return declaredTargetCandidates(chooseEffect).length > 0;
     }
     return true;
   }
   if (hasDeclaredEffects(card, 'play') || hasDeclaredEffects(card, 'battlecry')) return false;
+  // 宣言のないカード向けの従来フォールバック（現在は全カード宣言済み）
   if (card.type === 'ユニット') {
-    if (card.trigger === '登場時' && card.effect.includes('相手')) {
-      return true;
-    }
+    if (card.trigger === '登場時' && card.effect.includes('相手')) return true;
     if (card.trigger === '登場時' && card.effect.includes('敵ユニット一体')) {
-      // 相手ユニットがいない場合は対象選択不要（効果はスキップ）
-      return G.enemy.field.some(c => c.type === 'ユニット');
-    }
-    if (card.id === 'c82') {
-      // ウィリー・ウィンキー：敵ユニット2体まで複数選択
       return G.enemy.field.some(c => c.type === 'ユニット');
     }
     return false;
@@ -1080,17 +1293,6 @@ function needsTarget(card) {
   if (card.type === '陣地') return false;
   if (card.type === 'スペル') {
     const needTarget = ['ユニット一体', '対象', '相手または', 'プレイヤー一人', '敵ユニット一体', 'ユニット一体または陣地'];
-    if (card.id === 'c71') return G.enemy.field.some(c => c.type === 'ユニット'); // ダモクレスの剣：敵ユニット必須
-    if (card.id === 'c73') return G.enemy.field.some(c => c.type === 'ユニット'); // リリス：敵ユニット必須
-    if (card.id === 'c80') return G.enemy.field.some(c => c.type === 'ユニット'); // アヌビスの天秤：敵ユニット必須
-    if (card.id === 'c99') return G.enemy.field.some(c => c.type === 'ユニット'); // 結束を破壊する話術：敵ユニット必須
-    if (card.id === 'c78') { // 生命の冒涜：自分・相手どちらかにユニットがいれば対象選択
-      return G.player.field.some(c => c.type === 'ユニット') || G.enemy.field.some(c => c.type === 'ユニット');
-    }
-    if (card.id === 'c90') { // 鏡写し：自分・相手どちらかにユニットがいれば対象選択
-      return G.player.field.some(c => c.type === 'ユニット') || G.enemy.field.some(c => c.type === 'ユニット');
-    }
-    // c72蒼波はターゲット不要（自動で左から処理）
     return needTarget.some(t => card.effect.includes(t));
   }
   return false;
@@ -1123,6 +1325,28 @@ function clearTargetPrompt() {
   document.getElementById('ctrl-status').style.color = '';
   setCancelTargetVisible(false);
   setConfirmMultiVisible(false);
+}
+
+// カウンター割り込み（c24反魔の聖陣）：相手の場に counter 宣言のカードがあり、
+// 使用カードの実効コストが宣言の maxCost 以下なら無効化して自壊する。
+// 発動したら true（呼び元はそのまま return する）。仕様決定：実効コストで判定。
+function applyCounterIfAny(pl, card) {
+  const oppPl = pl === G.player ? G.enemy : G.player;
+  const idx = oppPl.field.findIndex(c => {
+    const counter = getCardEffects(c, 'counter')[0];
+    return counter && counter.types.includes(card.type) && effectiveCost(card) <= counter.maxCost;
+  });
+  if (idx < 0) return false;
+  oppPl.field.splice(idx, 1);
+  addLog(`カウンター発動！「${card.name}」を無効化`, 'important');
+  // カードは手札から除去済み・マナ消費済み。返金なし（カウンターで消費される）
+  G.phase = 'main';
+  G.selectedCard = null;
+  G.targetingMode = null;
+  clearTargetPrompt();
+  cleanDeadUnits();
+  renderAll();
+  return true;
 }
 
 function executePlayCard(pl, handIdx, target) {
@@ -1158,20 +1382,7 @@ function executePlayCard(pl, handIdx, target) {
     cleanDeadUnits();
 
   } else if (card.type === '陣地') {
-    // Counter check
-    if (oppPl.field.some(c => c.id === 'c24') && effectiveCost(card) <= 4) { // 仕様決定：実効コストで判定
-      const cIdx = oppPl.field.findIndex(c => c.id === 'c24');
-      oppPl.field.splice(cIdx, 1);
-      addLog(`カウンター発動！「${card.name}」を無効化`, 'important');
-      // card already removed from hand (line above), mana already spent - no refund (counterspell consumes the card)
-      G.phase = 'main';
-      G.selectedCard = null;
-      G.targetingMode = null;
-      clearTargetPrompt();
-      cleanDeadUnits();
-      renderAll();
-      return;
-    }
+    if (applyCounterIfAny(pl, card)) return;
 
     const bc = {...card, uid: Math.random()};
     pl.field.push(bc);
@@ -1182,19 +1393,7 @@ function executePlayCard(pl, handIdx, target) {
     // 相手スペル・陣地使用時リスナーを発火
     [...oppPl.oppSpellListeners].forEach(l => l.fn(pl));
   } else if (card.type === 'スペル') {
-    // Counter check
-    if (oppPl.field.some(c => c.id === 'c24') && effectiveCost(card) <= 4) { // 仕様決定：実効コストで判定
-      const cIdx = oppPl.field.findIndex(c => c.id === 'c24');
-      oppPl.field.splice(cIdx, 1);
-      addLog(`カウンター発動！「${card.name}」を無効化`, 'important');
-      G.phase = 'main';
-      G.selectedCard = null;
-      G.targetingMode = null;
-      clearTargetPrompt();
-      cleanDeadUnits();
-      renderAll();
-      return;
-    }
+    if (applyCounterIfAny(pl, card)) return;
 
     // 対象必須カードで有効なtargetがない場合はキャンセル
     const declaredChoose = getChooseEffect(card);
@@ -1221,6 +1420,8 @@ function executePlayCard(pl, handIdx, target) {
     }
 
     addLog(`${isPlayer?'あなた':'AI'}が「${card.name}」を使用`, 'important');
+    // スペルのダメージ・回復数字用に、解決前のHPと座標を捕捉する
+    const spellSnap = captureSpellSnapshot(card);
     animSpellCutin(card);
     applySpell(pl, card, target, isPlayer);
 
@@ -1229,6 +1430,9 @@ function executePlayCard(pl, handIdx, target) {
 
     // 相手スペル・陣地使用時リスナーを発火（オートマタ等）
     [...oppPl.oppSpellListeners].forEach(l => l.fn(pl));
+
+    // 差分は今確定させ、表示はカットイン（0.7秒）が引く頃に遅らせる
+    showSpellNumberPopups(spellSnap);
   }
 
   G.targetingMode = null;
@@ -1300,277 +1504,12 @@ function applyShrineEffect(pl, bc, card, isPlayer) {
 }
 
 function applyBattlecry(pl, bc, card, target, isPlayer) {
-  if (runDeclaredEffects(pl, bc, 'battlecry', target)) return;
-  const opp = isPlayer ? G.enemy : G.player;
-  switch(card.id) {
-    case 'c73': // リリス：完全無効化
-      if (target && target.card) {
-        if (checkShield(target.card)) break;
-        applyNullify(target.card);
-        addLog(`「${target.card.name}」を完全無効化`, 'damage');
-      }
-      break;
-    case 'c82': { // ウィリー・ウィンキー：敵ユニット2体まで睡眠にする
-      const c82targets = [];
-      if (target && target.type === 'multi') {
-        // 複数選択モード（2体選択）
-        c82targets.push(...target.targets);
-      } else if (target && target.card) {
-        // 敵が1体だけの場合（即時実行パス）
-        c82targets.push(target);
-      }
-      if (c82targets.length === 0) {
-        // フォールバック：召喚者の相手フィールドから最大2体（ATK高い順）
-        const enemies = opp.field.filter(c => c.type === 'ユニット').sort((a,b) => b.currentAtk - a.currentAtk);
-        enemies.slice(0, 2).forEach(u => c82targets.push({card: u}));
-      }
-      c82targets.forEach(t => {
-        if (t.card && !checkShield(t.card)) {
-          t.card.sleeping = true;
-          t.card.hasAttacked = true;
-          addLog(`「${t.card.name}」が睡眠状態になった`, 'damage');
-        }
-      });
-      break;
-    }
-    case 'c97': // サキュバス：ユニット一体のキーワード能力を無効化
-      if (target && target.card) {
-        if (checkShield(target.card)) break;
-        target.card.keyword = '';
-        addLog(`サキュバス登場時：「${target.card.name}」のキーワードを無効化`, 'damage');
-      }
-      break;
-    case 'c100': { // 天魔の魔女：登場時シジル変更＋場にいる限りコスト-2
-      if (isPlayer) {
-        // シジルコスト割引を付与（場を離れたら解除はonCardLeaveFieldで行う）
-        G.player.sigilDiscount = (G.player.sigilDiscount || 0) + 2;
-        addLog('天魔の魔女：シジルコストが2下がった', 'important');
-        // シジル変更モーダルを表示
-        showSigilChangeModal();
-      } else {
-        // AI：最もATKが高いシジルを選択（burn固定で十分）
-        // 仕様決定：AI側にもシジルコスト割引を付ける
-        G.enemy.sigilDiscount = (G.enemy.sigilDiscount || 0) + 2;
-        G.enemy.sigil = {...SIGIL_LIST[0]};
-        addLog('天魔の魔女：AIがシジルを変更した', 'important');
-      }
-      break;
-    }
-  } // end switch
-} // end applyBattlecry
+  // 全カード宣言済み（移行第四弾で完了）。特殊効果も宣言kindとして実行される
+  runDeclaredEffects(pl, bc, 'battlecry', target);
+}
 
 function applySpell(pl, card, target, isPlayer) {
-  if (runDeclaredEffects(pl, card, 'play', target)) return;
-  const opp = isPlayer ? G.enemy : G.player;
-
-  switch(card.id) {
-    case 'c52': // 全破壊（障壁持ちは無効化）
-      {
-        const allPlayerUnits = G.player.field.filter(c => c.type === 'ユニット');
-        const allEnemyUnits  = G.enemy.field.filter(c => c.type === 'ユニット');
-        const destroyedP = allPlayerUnits.filter(u => !checkShield(u));
-        const destroyedE = allEnemyUnits.filter(u => !checkShield(u));
-        destroyedP.forEach(u => { onCardLeaveField(G.player, u.uid); triggerDeathrattle(u, G.player); });
-        destroyedE.forEach(u => { onCardLeaveField(G.enemy, u.uid); triggerDeathrattle(u, G.enemy); });
-        G.player.field = G.player.field.filter(c => c.type !== 'ユニット' || !destroyedP.includes(c));
-        G.enemy.field  = G.enemy.field.filter(c => c.type !== 'ユニット' || !destroyedE.includes(c));
-        addLog('全ユニット破壊！', 'damage');
-      }
-      break;
-    case 'c86': // ハルマゲドン：全ユニット＋全陣地を破壊
-      {
-        const allPUnits = G.player.field.filter(c => c.type === 'ユニット');
-        const allEUnits = G.enemy.field.filter(c => c.type === 'ユニット');
-        const deadP = allPUnits.filter(u => !checkShield(u));
-        const deadE = allEUnits.filter(u => !checkShield(u));
-        deadP.forEach(u => { onCardLeaveField(G.player, u.uid); triggerDeathrattle(u, G.player); });
-        deadE.forEach(u => { onCardLeaveField(G.enemy, u.uid); triggerDeathrattle(u, G.enemy); });
-        // 陣地も全破壊
-        const pShrines = G.player.field.filter(c => c.type === '陣地');
-        const eShrines = G.enemy.field.filter(c => c.type === '陣地');
-        pShrines.forEach(s => onCardLeaveField(G.player, s.uid));
-        eShrines.forEach(s => onCardLeaveField(G.enemy, s.uid));
-        // 仕様決定：死亡時効果で出たトークンは残る（c52ラグナロクにそろえる）
-        G.player.field = G.player.field.filter(c => c.type !== '陣地' && !deadP.includes(c));
-        G.enemy.field  = G.enemy.field.filter(c => c.type !== '陣地' && !deadE.includes(c));
-        renderHand(); // 魔力の源泉などが消えた場合コスト更新
-        addLog('ハルマゲドン：全ユニット・全陣地を破壊！', 'damage');
-      }
-      break;
-    case 'c62': // ジャーンの書：2ドローして1枚捨てる
-      drawCard(pl); drawCard(pl);
-      addLog('2枚ドロー', 'important');
-      // 捨てるカードをAIは自動選択、プレイヤーは選択UIを出す
-      if (pl === G.player) {
-        G.discardMode = true;
-        G.phase = 'discard';
-        addLog('捨てるカードを選んでください', null);
-      } else {
-        // AI: 最低コストのカードを捨てる
-        if (pl.hand.length > 0) {
-          const discardIdx = pl.hand.reduce((mi, c, i) => c.cost < pl.hand[mi].cost ? i : mi, 0);
-          addLog(`AI：「${pl.hand[discardIdx].name}」を捨てた`, 'damage');
-          pl.hand.splice(discardIdx, 1);
-        }
-      }
-      break;
-    case 'c71': // ダモクレスの剣：対象のATKと同値のダメージ
-      if (target && target.card) {
-        const atkBonus = getAuraBonus(opp).atk;
-        const mirrorDmg = target.card.currentAtk + atkBonus;
-        if (mirrorDmg > 0) {
-          dealDamageToUnit(target.card, mirrorDmg);
-          addLog(`「${target.card.name}」にダモクレスの剣：${mirrorDmg}点ダメージ`, 'damage');
-        } else {
-          addLog('ダモクレスの剣：ATK0のため効果なし', null);
-        }
-      }
-      break;
-    case 'c72': { // 蒼波：1点×3回、倒すたびに次へ
-      let remaining = 3;
-      addLog('蒼波発動', 'damage');
-      while (remaining > 0) {
-        const hpBonus = getAuraBonus(opp).hp;
-        const targets72 = opp.field.filter(c => c.type === 'ユニット');
-        if (targets72.length === 0) break;
-        const t72 = targets72.reduce((a, b) => a.currentHp <= b.currentHp ? a : b);
-        if (t72.keyword && t72.keyword.includes('障壁') && !t72.shieldBroken) {
-          checkShield(t72);
-          remaining--;
-          addLog(`「${t72.name}」の障壁が蒼波を1回吸収`, 'damage');
-        } else {
-          t72.currentHp -= 1;
-          remaining--;
-          addLog(`「${t72.name}」に1点 (残${remaining}回)`, 'damage');
-          if (t72.currentHp + hpBonus <= 0) {
-            onCardLeaveField(opp, t72.uid);
-            triggerDeathrattle(t72, opp);
-            opp.field = opp.field.filter(c => c !== t72);
-            addLog(`「${t72.name}」を撃破、次へ`, 'damage');
-          }
-        }
-      }
-      break;
-    }
-    case 'c78': { // 生命の冒涜：ユニット破壊→破壊先の場にキメラトークン召喚
-      if (target && target.card) {
-        const targetUnit = target.card;
-        const targetOwner = G.player.field.includes(targetUnit) ? G.player : G.enemy;
-        if (checkShield(targetUnit)) break;
-        const x = Math.ceil(targetUnit.cost / 2);
-        addLog(`「${targetUnit.name}」を破壊`, 'damage');
-        onCardLeaveField(targetOwner, targetUnit.uid);
-        triggerDeathrattle(targetUnit, targetOwner);
-        targetOwner.field = targetOwner.field.filter(c => c !== targetUnit);
-        if (targetOwner.field.length < 5) {
-          const chimera = {
-            id: 'tok_c78', uid: Math.random(), name: 'キメラ',
-            type: 'ユニット', cost: x, atk: x, hp: x,
-            currentAtk: x, currentHp: x, keyword: '', trigger: '', effect: '', aiRole: '',
-            sleeping: true, hasAttacked: false // 仕様決定：他のトークンと同じく召喚酔いあり
-          };
-          targetOwner.field.push(chimera);
-          addLog(`${targetOwner === G.player ? 'あなた' : 'AI'}の場に${x}/${x}キメラ召喚`, 'important');
-        }
-        renderAll();
-      }
-      break;
-    }
-    case 'c80': { // アヌビスの天秤：敵ユニット一体に1点→その後破壊
-      if (target && target.card) {
-        const t80 = target.card;
-        // 1点ダメージ（障壁を剥がす）
-        if (t80.keyword && t80.keyword.includes('障壁') && !t80.shieldBroken) {
-          checkShield(t80);
-          addLog(`「${t80.name}」の障壁がアヌビスの天秤を吸収`, 'damage');
-        } else {
-          t80.currentHp -= 1;
-          addLog(`「${t80.name}」に1点ダメージ`, 'damage');
-        }
-        // 障壁の有無に関わらず破壊
-        const owner80 = G.enemy.field.includes(t80) ? G.enemy : G.player;
-        onCardLeaveField(owner80, t80.uid);
-        triggerDeathrattle(t80, owner80);
-        owner80.field = owner80.field.filter(c => c !== t80);
-        addLog(`「${t80.name}」を破壊`, 'damage');
-        renderAll();
-      }
-      break;
-    }
-    case 'c81': { // メイルシュトローム：2点×4回、倒すたびに次へ
-      let remaining81 = 4;
-      addLog('メイルシュトローム発動', 'damage');
-      while (remaining81 > 0) {
-        const hpBonus81 = getAuraBonus(opp).hp;
-        const targets81 = opp.field.filter(c => c.type === 'ユニット');
-        if (targets81.length === 0) break;
-        const t81 = targets81.reduce((a, b) => a.currentHp <= b.currentHp ? a : b);
-        if (t81.keyword && t81.keyword.includes('障壁') && !t81.shieldBroken) {
-          checkShield(t81);
-          remaining81--;
-          addLog(`「${t81.name}」の障壁がメイルシュトロームを1回吸収`, 'damage');
-        } else {
-          t81.currentHp -= 2;
-          remaining81--;
-          addLog(`「${t81.name}」に2点 (残${remaining81}回)`, 'damage');
-          if (t81.currentHp + hpBonus81 <= 0) {
-            onCardLeaveField(opp, t81.uid);
-            triggerDeathrattle(t81, opp);
-            opp.field = opp.field.filter(c => c !== t81);
-            addLog(`「${t81.name}」を撃破、次へ`, 'damage');
-          }
-        }
-      }
-      break;
-    }
-    case 'c90': { // 鏡写し：対象ユニットのATKとHPを入れ替える（現在値ベース）
-      if (target && target.card) {
-        const t90 = target.card;
-        const tmpAtk = t90.currentAtk;
-        const tmpHp  = t90.currentHp;
-        t90.currentAtk = tmpHp;
-        t90.currentHp  = tmpAtk;
-        addLog(`「${t90.name}」のATKとHPが入れ替わった (${tmpAtk}/${tmpHp} → ${t90.currentAtk}/${t90.currentHp})`, 'damage');
-        cleanDeadUnits();
-        renderAll();
-      }
-      break;
-    }
-    case 'c99': { // 結束を破壊する話術：相手ユニット一体を自分の場に移し睡眠付与
-      // targetがnullの場合（AI使用時）：最もATKの高い敵ユニットを選択
-      let stealTarget = (target && target.card) ? target.card : null;
-      if (!stealTarget) {
-        const candidates = opp.field.filter(c => c.type === 'ユニット');
-        if (candidates.length > 0) {
-          stealTarget = candidates.reduce((a, b) => (a.currentAtk >= b.currentAtk ? a : b));
-        }
-      }
-      if (stealTarget) {
-        // 障壁チェック（障壁があれば無効化して終了）
-        if (checkShield(stealTarget)) break;
-        // 自分の場が満員なら効果なし
-        if (pl.field.length >= 5) {
-          addLog('結束を破壊する話術：自分の場が満員のため移動できなかった', 'damage');
-          break;
-        }
-        // 相手フィールドから除去
-        const stealIdx = opp.field.indexOf(stealTarget);
-        if (stealIdx < 0) break;
-        onCardLeaveField(opp, stealTarget.uid);
-        opp.field.splice(stealIdx, 1);
-        // 睡眠付与・攻撃済みフラグをセット
-        stealTarget.sleeping = true;
-        stealTarget.hasAttacked = true;
-        stealTarget.uid = Math.random(); // UIDを更新
-        // 自分の場に追加＆リスナー再登録
-        pl.field.push(stealTarget);
-        onCardEnterField(pl, stealTarget);
-        addLog(`「${stealTarget.name}」を奪取！自分の場に移した（睡眠）`, 'important');
-        renderAll();
-      }
-      break;
-    }
-  }
+  runDeclaredEffects(pl, card, 'play', target);
 }
 
 function spawnToken(pl, tpl) {
@@ -1848,6 +1787,60 @@ function renderSigilResult(snap) {
   const ownerDelta = snap.owner.hp - snap.ownerHp;
   if (ownerDelta > 0) showNumberPopup(snap.ownerFaceRect, '+' + ownerDelta, 'heal');
   else if (ownerDelta < 0) { showNumberPopup(snap.ownerFaceRect, String(ownerDelta), 'damage'); animFaceDamage(snap.owner === G.player); }
+}
+
+// スペルのダメージ・回復数字ポップアップ（演出・移行第四弾）
+// 使用前に全ユニットと両本体のHP・座標を捕捉し、解決後の差分を数字で出す。
+// 全体スペルは対象ごとに表示。障壁で吸収された分は差分0なので出ない。
+// バフによるHP増加を回復と誤表示しないよう、回復数字は heal kind のスペルのみ、
+// ダメージ数字はダメージ系kindのスペルのみ出す（リスナー誘発分も差分に含まれる）。
+const SPELL_DAMAGE_KINDS = ['damage', 'chainDamage', 'damageThenDestroy'];
+function captureSpellSnapshot(card) {
+  if (typeof document === 'undefined') return null;
+  const kinds = getCardEffects(card, 'play').map(e => e.kind);
+  const showDamage = kinds.some(k => SPELL_DAMAGE_KINDS.includes(k));
+  const showHeal = kinds.includes('heal');
+  if (!showDamage && !showHeal) return null;
+  const units = [...G.player.field, ...G.enemy.field]
+    .filter(c => c.type === 'ユニット')
+    .map(c => ({ card: c, rect: captureElRect(getCardEl(c.uid)), hp: c.currentHp }));
+  const faces = [G.player, G.enemy].map(pl => ({ pl, rect: portraitRect(pl), hp: pl.hp }));
+  return { showDamage, showHeal, units, faces };
+}
+
+function showSpellNumberPopups(snap) {
+  if (!snap) return;
+  // 差分は解決直後の今確定させる（表示を遅らせても後の行動と混ざらない）
+  const popups = [];
+  snap.units.forEach(u => {
+    const delta = u.hp - u.card.currentHp; // 正=ダメージ、負=回復
+    if (delta > 0 && snap.showDamage) {
+      popups.push({ rect: u.rect, text: '-' + delta, kind: 'damage', card: u.card });
+    } else if (delta < 0 && snap.showHeal) {
+      popups.push({ rect: u.rect, text: '+' + (-delta), kind: 'heal', card: u.card });
+    }
+  });
+  snap.faces.forEach(f => {
+    const delta = f.hp - f.pl.hp;
+    if (delta > 0 && snap.showDamage) {
+      popups.push({ rect: f.rect, text: '-' + delta, kind: 'damage', facePl: f.pl });
+    } else if (delta < 0 && snap.showHeal) {
+      popups.push({ rect: f.rect, text: '+' + (-delta), kind: 'heal', facePl: f.pl });
+    }
+  });
+  if (popups.length === 0) return;
+  // カットイン（0.7秒）が引く頃に表示して競合を避ける
+  setTimeout(() => {
+    popups.forEach(p => {
+      showNumberPopup(p.rect, p.text, p.kind);
+      if (p.card) {
+        if (p.kind === 'damage') animDamage(p.card);
+        else animBuff(p.card);
+      } else if (p.facePl && p.kind === 'damage') {
+        animFaceDamage(p.facePl === G.player);
+      }
+    });
+  }, 650);
 }
 
 // スペルカットイン
