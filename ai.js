@@ -107,6 +107,7 @@ function aiAct() {
         if (strongEnemy) target = {type:'unit', card: strongEnemy};
         break;
     }
+    const sigilSnap = captureSigilSnapshot(ai, player, target);
     ai.mana -= 2;
     ai.sigilUseCount++;
     switch(hp.id) {
@@ -123,8 +124,9 @@ function aiAct() {
     }
     cleanDeadUnits();
     checkHp(player);
-    if (G.gameOver) { document.getElementById('ai-thinking').style.display = 'none'; renderAll(); return; }
-    setTimeout(aiAct, 400);
+    renderSigilResult(sigilSnap); // シジル結果をその場で再描画＋数字／フラッシュ
+    if (G.gameOver) { document.getElementById('ai-thinking').style.display = 'none'; return; }
+    setTimeout(aiAct, 600);
     return;
   }
 
@@ -148,19 +150,12 @@ function aiAct() {
       target = {type:'face'};
     }
 
-    const defCard = target.type === 'unit' ? target.card : null;
     animAttack(attacker, false).then(() => {
-      executeAttack(ai, attacker, player, target);
-      const dmgPromises = [];
-      if (defCard) { dmgPromises.push(animDamage(defCard)); dmgPromises.push(animDamage(attacker)); }
-      else dmgPromises.push(animFaceDamage(true));
-      return Promise.all(dmgPromises);
+      // 攻撃1回ごとに結果確定＋再描画＋ダメージ数字（animation-1）
+      return resolveAttackWithRender(ai, attacker, player, target);
     }).then(() => {
-      cleanDeadUnits();
-      checkHp(player);
-      checkHp(ai);
-      if (G.gameOver) { document.getElementById('ai-thinking').style.display = 'none'; renderAll(); return; }
-      setTimeout(aiAct, 300);
+      if (G.gameOver) { document.getElementById('ai-thinking').style.display = 'none'; return; }
+      setTimeout(aiAct, 250);
     });
     return;
   }
@@ -545,6 +540,7 @@ function aiActNormal() {
         break;
       }
     }
+    const sigilSnap = captureSigilSnapshot(ai, player, target);
     ai.mana -= 2;
     ai.sigilUseCount++;
     switch(hp.id) {
@@ -564,8 +560,9 @@ function aiActNormal() {
     }
     cleanDeadUnits();
     checkHp(player);
-    if (G.gameOver) { document.getElementById('ai-thinking').style.display = 'none'; renderAll(); return; }
-    setTimeout(aiActNormal, 400);
+    renderSigilResult(sigilSnap); // シジル結果をその場で再描画＋数字／フラッシュ
+    if (G.gameOver) { document.getElementById('ai-thinking').style.display = 'none'; return; }
+    setTimeout(aiActNormal, 600);
     return;
   }
 
@@ -576,19 +573,12 @@ function aiActNormal() {
   if (attackers.length > 0) {
     const attacker = attackers[0];
     const target = aiNormalAttack(attacker, ai, player);
-    const defCard = target.type === 'unit' ? target.card : null;
     animAttack(attacker, false).then(() => {
-      executeAttack(ai, attacker, player, target);
-      const dmgPromises = [];
-      if (defCard) { dmgPromises.push(animDamage(defCard)); dmgPromises.push(animDamage(attacker)); }
-      else dmgPromises.push(animFaceDamage(true));
-      return Promise.all(dmgPromises);
+      // 攻撃1回ごとに結果確定＋再描画＋ダメージ数字（animation-1）
+      return resolveAttackWithRender(ai, attacker, player, target);
     }).then(() => {
-      cleanDeadUnits();
-      checkHp(player);
-      checkHp(ai);
-      if (G.gameOver) { document.getElementById('ai-thinking').style.display = 'none'; renderAll(); return; }
-      setTimeout(aiActNormal, 300);
+      if (G.gameOver) { document.getElementById('ai-thinking').style.display = 'none'; return; }
+      setTimeout(aiActNormal, 250);
     });
     return;
   }

@@ -1218,6 +1218,30 @@
   }
   .anim-debuff { animation: anim-debuff 0.45s ease; }
 
+  /* ダメージ・回復・バフの数字ポップアップ（body直下にfixed配置、再描画で消えない） */
+  .damage-popup {
+    position: fixed;
+    transform: translate(-50%, -50%);
+    z-index: 400;
+    pointer-events: none;
+    font-size: 1.5rem;
+    font-weight: 800;
+    line-height: 1;
+    white-space: nowrap;
+    text-shadow: 0 2px 4px rgba(0,0,0,0.85), 0 0 8px rgba(0,0,0,0.6);
+    animation: damage-popup-float 0.9s ease-out forwards;
+  }
+  .damage-popup.damage { color: #ff5252; }
+  .damage-popup.heal   { color: #2ecc71; }
+  .damage-popup.buff   { color: #f1c40f; font-size: 1.1rem; }
+  .damage-popup.debuff { color: #4a9eff; font-size: 1.1rem; }
+  @keyframes damage-popup-float {
+    0%   { opacity: 0; transform: translate(-50%, -30%) scale(0.7); }
+    15%  { opacity: 1; transform: translate(-50%, -60%) scale(1.15); }
+    30%  { opacity: 1; transform: translate(-50%, -80%) scale(1); }
+    100% { opacity: 0; transform: translate(-50%, -190%) scale(1); }
+  }
+
   /* スペルカットイン */
   .spell-cutin {
     position: fixed;
@@ -1290,7 +1314,7 @@
         <div class="mode-desc">ルームを作成して友人と対戦しよう。</div>
       </div>
     </button>
-    <div style="text-align:center;font-size:0.7rem;color:rgba(0,0,0,0.45);">Ver. 2026.12.11b</div>
+    <div style="text-align:center;font-size:0.7rem;color:rgba(0,0,0,0.45);">Ver. 2026.12.11c</div>
   </div>
 </div>
 

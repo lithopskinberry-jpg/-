@@ -1710,6 +1710,120 @@ function animFaceDamage(isPlayer) {
   });
 }
 
+// ===== ダメージ数字ポップアップ／順次表示（animation-1） =====
+// renderAll() はフィールドを innerHTML='' で作り直すため、ポップアップは
+// 盤面要素の子にせず body 直下へ fixed 配置する。再描画やユニット死亡で
+// 元要素が消えても、捕捉しておいた座標に数字が残る。
+function captureElRect(el) {
+  if (!el || !el.getBoundingClientRect) return null;
+  const r = el.getBoundingClientRect();
+  if (!r.width && !r.height) return null;
+  return { left: r.left, top: r.top, width: r.width, height: r.height };
+}
+
+function showNumberPopup(rect, text, kind) {
+  if (!rect || typeof document === 'undefined' || !document.body) return;
+  const el = document.createElement('div');
+  el.className = 'damage-popup ' + (kind || 'damage');
+  el.textContent = text;
+  el.style.left = (rect.left + rect.width / 2) + 'px';
+  el.style.top = (rect.top + rect.height * 0.25) + 'px';
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 900);
+}
+
+function portraitRect(pl) {
+  return captureElRect(document.getElementById(pl === G.player ? 'player-portrait' : 'enemy-portrait'));
+}
+
+// 攻撃1回分を確定させ、その場で再描画してから数字とフラッシュを出す。
+// AIターンでもプレイヤー攻撃でも共通。戻り値は被弾表示の待ち時間（600ms）を含む。
+function resolveAttackWithRender(atkPl, attacker, defPl, target) {
+  const defCard = target.type === 'unit' ? target.card : null;
+  // 再描画・死亡で要素が消える前に座標とHPを捕捉する
+  const rects = {
+    attacker: captureElRect(getCardEl(attacker.uid)),
+    defender: defCard ? captureElRect(getCardEl(defCard.uid)) : null,
+    atkFace: portraitRect(atkPl),
+    defFace: portraitRect(defPl),
+  };
+  const before = {
+    attackerHp: attacker.currentHp,
+    defenderHp: defCard ? defCard.currentHp : null,
+    atkHp: atkPl.hp,
+    defHp: defPl.hp,
+    // 必殺（currentHp=-999）で差分が巨大になったときの表示用フォールバック
+    atkVal: attacker.currentAtk + getAuraBonus(atkPl).atk,
+    defVal: defCard ? defCard.currentAtk + getAuraBonus(defPl).atk : 0,
+  };
+
+  executeAttack(atkPl, attacker, defPl, target);
+  cleanDeadUnits();
+  checkHp(defPl);
+  checkHp(atkPl);
+  renderAll(); // ← 攻撃1回ごとにHP・死亡・本体HPを即時反映する
+
+  const promises = [new Promise(r => setTimeout(r, 600))];
+  const dmgText = (delta, fallback) => {
+    const v = delta > 99 ? fallback : delta;
+    return v > 0 ? '-' + v : null;
+  };
+  if (defCard) {
+    const delta = before.defenderHp - defCard.currentHp;
+    const text = dmgText(delta, before.atkVal);
+    if (text) { showNumberPopup(rects.defender, text, 'damage'); promises.push(animDamage(defCard)); }
+    const counter = before.attackerHp - attacker.currentHp;
+    const counterText = dmgText(counter, before.defVal);
+    if (counterText) { showNumberPopup(rects.attacker, counterText, 'damage'); promises.push(animDamage(attacker)); }
+  }
+  const faceDelta = before.defHp - defPl.hp;
+  if (faceDelta > 0) {
+    showNumberPopup(rects.defFace, '-' + faceDelta, 'damage');
+    promises.push(animFaceDamage(defPl === G.player));
+  }
+  // ドレイン等の本体回復（貫通と相殺された場合は純増分のみ表示）
+  const healDelta = atkPl.hp - before.atkHp;
+  if (healDelta > 0) showNumberPopup(rects.atkFace, '+' + healDelta, 'heal');
+  const defHealDelta = defPl.hp - before.defHp;
+  if (defHealDelta > 0) showNumberPopup(rects.defFace, '+' + defHealDelta, 'heal');
+
+  return Promise.all(promises);
+}
+
+// シジル結果の順次表示：使用前に捕捉し、使用後に再描画＋数字／フラッシュ。
+// owner=使用者、opp=相手。AI・プレイヤー共通（対象の意味は差分で判定する）。
+function captureSigilSnapshot(owner, opp, target) {
+  const card = target && target.card ? target.card : null;
+  return {
+    owner, opp, card,
+    cardRect: card ? captureElRect(getCardEl(card.uid)) : null,
+    cardHp: card ? card.currentHp : null,
+    cardAtk: card ? card.currentAtk : null,
+    ownerHp: owner.hp,
+    oppHp: opp.hp,
+    ownerFaceRect: portraitRect(owner),
+    oppFaceRect: portraitRect(opp),
+  };
+}
+
+function renderSigilResult(snap) {
+  renderAll(); // ← シジル結果もその場で反映する
+  if (!snap) return;
+  if (snap.card) {
+    const hpDelta = snap.card.currentHp - snap.cardHp;
+    const atkDelta = snap.card.currentAtk - snap.cardAtk;
+    if (hpDelta < 0) { showNumberPopup(snap.cardRect, String(hpDelta), 'damage'); animDamage(snap.card); }
+    else if (hpDelta > 0) { showNumberPopup(snap.cardRect, '+' + hpDelta, 'heal'); animBuff(snap.card); }
+    else if (atkDelta > 0) { showNumberPopup(snap.cardRect, '+' + atkDelta + ' ATK', 'buff'); animBuff(snap.card); }
+    else if (atkDelta < 0) { showNumberPopup(snap.cardRect, atkDelta + ' ATK', 'debuff'); animDebuff(snap.card); }
+  }
+  const oppDelta = snap.opp.hp - snap.oppHp;
+  if (oppDelta < 0) { showNumberPopup(snap.oppFaceRect, String(oppDelta), 'damage'); animFaceDamage(snap.opp === G.player); }
+  const ownerDelta = snap.owner.hp - snap.ownerHp;
+  if (ownerDelta > 0) showNumberPopup(snap.ownerFaceRect, '+' + ownerDelta, 'heal');
+  else if (ownerDelta < 0) { showNumberPopup(snap.ownerFaceRect, String(ownerDelta), 'damage'); animFaceDamage(snap.owner === G.player); }
+}
+
 // スペルカットイン
 function animSpellCutin(card) {
   return new Promise(resolve => {
@@ -1827,23 +1941,12 @@ function playerAttackTarget(target) {
     }
   }
 
-  // 攻撃アニメーション
+  // 攻撃アニメーション→結果確定＋即時再描画＋ダメージ数字（animation-1）
   animAttack(attacker, true).then(() => {
-    executeAttack(G.player, attacker, opp, target);
-    const dmgPromises = [];
-    if (defCard) {
-      dmgPromises.push(animDamage(defCard));
-      dmgPromises.push(animDamage(attacker));
-    } else {
-      dmgPromises.push(animFaceDamage(false));
-    }
-    return Promise.all(dmgPromises);
+    return resolveAttackWithRender(G.player, attacker, opp, target);
   }).then(() => {
-    cleanDeadUnits();
-    checkHp(G.player);
-    checkHp(G.enemy);
     if (G.onlineMode && Online.myRole === 'host') hostPushState();
-    if (!G.gameOver) renderAll();
+    renderAll();
   });
 }
 
@@ -1980,6 +2083,7 @@ function useSigil() {
 
 function executeSigil(target) {
   const hp = G.player.sigil;
+  const sigilSnap = captureSigilSnapshot(G.player, G.enemy, target);
   G.player.mana -= getSigilCost();
   G.player.sigilUseCount++;
 
@@ -2061,7 +2165,7 @@ function executeSigil(target) {
     }
   }
 
-  if (!G.gameOver) renderAll();
+  renderSigilResult(sigilSnap);
 }
 
 // ===== ターン終了（btn-end-turnから呼ばれる） =====
