@@ -79,7 +79,7 @@ function aiAct() {
         target = {type: 'face'};
       } else if (c.type === 'ユニット' && c.trigger === '登場時' && c.effect.includes('敵ユニット一体')) {
         const weakest = player.field.filter(u => u.type === 'ユニット').sort((a,b) => a.currentHp - b.currentHp)[0];
-        target = weakest ? {type: 'unit', card: weakest} : {type: 'face'};
+        target = weakest ? {type: 'unit', card: weakest} : null;
       }
       executePlayCard(ai, i, target);
       if (!G.gameOver) setTimeout(aiAct, 400);
@@ -89,7 +89,7 @@ function aiAct() {
   }
 
   // シジル発動（AI）
-  if (ai.sigilUseCount < ai.sigilMaxUse && ai.mana >= 2) {
+  if (ai.sigilUseCount < ai.sigilMaxUse && ai.mana >= Math.max(0, 2 - (ai.sigilDiscount || 0))) {
     const hp = ai.sigil;
     let target = null;
     switch(hp.id) {
@@ -108,7 +108,7 @@ function aiAct() {
         break;
     }
     const sigilSnap = captureSigilSnapshot(ai, player, target);
-    ai.mana -= 2;
+    ai.mana -= Math.max(0, 2 - (ai.sigilDiscount || 0)); // c100割引（仕様決定）
     ai.sigilUseCount++;
     switch(hp.id) {
       case 'burn':
@@ -210,6 +210,19 @@ function getDeclaredAITarget(card, ai, player, difficulty) {
       const tgt = hbu || strongest;
       return tgt ? {type: 'unit', card: tgt, isAlly: true} : null;
     }
+    case 'destroyTargetEnemyOrNull': {
+      const t = player.field.filter(c => c.type === 'ユニット' || c.type === '陣地')
+        .sort((x, y) => (y.currentAtk || 0) - (x.currentAtk || 0))[0];
+      return t ? {type: 'unit', card: t} : null;
+    }
+    case 'enemyShrineOrNull': {
+      const t = player.field.filter(c => c.type === '陣地')[0];
+      return t ? {type: 'unit', card: t} : null;
+    }
+    case 'lethalFaceOrNull': {
+      const fieldAtk = ai.field.filter(c => c.type === 'ユニット').reduce((sum, u) => sum + u.currentAtk, 0);
+      return (fieldAtk + effect.amount >= player.hp) ? {type: 'face'} : null;
+    }
     default:
       return {type: 'face'};
   }
@@ -237,12 +250,9 @@ function getAISpellTarget(card, ai, player) {
   const declared = getDeclaredAITarget(card, ai, player, 'easy');
   if (declared !== undefined) return declared;
   switch(card.id) {
-    case 'c5': case 'c31': case 'c71': case 'c73': {
+    case 'c71': case 'c73': {
       const t = player.field.filter(c => c.type === 'ユニット').sort((a,b) => b.currentAtk - a.currentAtk)[0];
-      return t ? {type:'unit', card:t} : (card.id === 'c5' ? null : {type:'face'});
-    }
-    case 'c47': {
-      const t = player.field.filter(c => c.type === 'ユニット' || c.type === '陣地').sort((a,b) => (b.currentAtk||0) - (a.currentAtk||0))[0];
+      // 仕様決定：対象がいなければ本体に撃たず手札に残す
       return t ? {type:'unit', card:t} : null;
     }
     case 'c80': { // アヌビスの天秤：最高ATKの敵ユニットを狙う（障壁持ちを優先）
@@ -250,14 +260,6 @@ function getAISpellTarget(card, ai, player) {
       if (shielded80.length) return {type:'unit', card: shielded80.sort((a,b) => b.currentAtk - a.currentAtk)[0]};
       const t80 = player.field.filter(c => c.type === 'ユニット').sort((a,b) => b.currentAtk - a.currentAtk)[0];
       return t80 ? {type:'unit', card:t80} : null;
-    }
-    case 'c61': { // 陣地破壊
-      const t = player.field.filter(c => c.type === '陣地')[0];
-      return t ? {type:'unit', card:t} : null;
-    }
-    case 'c76': { // 星を落とす魔法：盤面ATK合計+8≧相手HPなら撃つ、それ以外はnullで不使用
-      const fieldAtk = ai.field.filter(c => c.type === 'ユニット').reduce((s, u) => s + u.currentAtk, 0);
-      return (fieldAtk + 8 >= player.hp) ? {type:'face'} : null;
     }
     case 'c78': { // 生命の冒涜：最高ATKの敵ユニットを優先、なければ自分の最低コストユニット
       const strongEnemy = player.field.filter(c => c.type === 'ユニット').sort((a,b) => b.currentAtk - a.currentAtk)[0];
@@ -274,6 +276,17 @@ function getAISpellTarget(card, ai, player) {
       const t90 = player.field.filter(c => c.type === 'ユニット' && c.currentHp > c.currentAtk)
         .sort((a, b) => (b.currentHp - b.currentAtk) - (a.currentHp - a.currentAtk))[0];
       return t90 ? {type:'unit', card:t90} : null;
+    }
+    case 'c52': { // ラグナロク：仕様決定（Easy空撃ち防止）相手盤面が強い時だけ
+      const myPow   = ai.field.filter(c => c.type === 'ユニット').reduce((s,u) => s + u.currentAtk + u.currentHp, 0);
+      const oppPow  = player.field.filter(c => c.type === 'ユニット').reduce((s,u) => s + u.currentAtk + u.currentHp, 0);
+      return oppPow > myPow ? {type:'face'} : null;
+    }
+    case 'c72': case 'c81': // 蒼波・メイルシュトローム：敵ユニットがいないときは使わない
+      return player.field.some(c => c.type === 'ユニット') ? {type:'face'} : null;
+    case 'c99': { // 奪取：敵ユニットがいなければ使わない
+      const t = player.field.filter(c => c.type === 'ユニット').sort((a,b) => b.currentAtk - a.currentAtk)[0];
+      return t ? {type:'unit', card:t} : null;
     }
     // c62: ジャーンの書はターゲット不要（AI処理はapplySpell内で完結）
     default: return {type:'face'};
@@ -497,7 +510,7 @@ function aiActNormal() {
         target = { type:'face' };
       } else if (c.type === 'ユニット' && c.trigger === '登場時' && c.effect.includes('敵ユニット一体')) {
         const t = player.field.filter(c => c.type === 'ユニット').sort((a,b) => b.currentAtk - a.currentAtk)[0];
-        target = t ? { type:'unit', card:t } : { type:'face' };
+        target = t ? { type:'unit', card:t } : null;
       }
     }
     executePlayCard(ai, i, target);
@@ -506,7 +519,7 @@ function aiActNormal() {
   }
 
   // --- シジル ---
-  if (ai.sigilUseCount < ai.sigilMaxUse && ai.mana >= 2) {
+  if (ai.sigilUseCount < ai.sigilMaxUse && ai.mana >= Math.max(0, 2 - (ai.sigilDiscount || 0))) {
     const hp = ai.sigil;
     let target = null;
     const hasHealBuff = ai.field.some(c => c.aiRole === 'healSynergy');
@@ -541,7 +554,7 @@ function aiActNormal() {
       }
     }
     const sigilSnap = captureSigilSnapshot(ai, player, target);
-    ai.mana -= 2;
+    ai.mana -= Math.max(0, 2 - (ai.sigilDiscount || 0)); // c100割引（仕様決定）
     ai.sigilUseCount++;
     switch(hp.id) {
       case 'burn':
@@ -594,23 +607,7 @@ function getAINormalSpellTarget(card, ai, player) {
   if (declared !== undefined) return declared;
   switch (card.id) {
 
-    // ===== 回復スペル =====
-    case 'c32': case 'c41':
-      return { type:'ally' };
-
-    // ===== 単体デバフ =====
-    case 'c5': { // 土精の足枷：最高ATK敵ユニット、いなければ不使用
-      const t = player.field.filter(c => c.type === 'ユニット').sort((a,b) => b.currentAtk - a.currentAtk)[0];
-      return t ? { type:'unit', card:t } : null;
-    }
-
     // ===== 単体ダメージ =====
-    case 'c31': { // トールハンマー：4点 → HPが4以下を優先（ジャスキル）、なければ最高ATK
-      const killable = player.field.filter(c => c.type === 'ユニット' && c.currentHp <= 4).sort((a,b) => b.currentAtk - a.currentAtk)[0];
-      if (killable) return { type:'unit', card: killable };
-      const t = player.field.filter(c => c.type === 'ユニット').sort((a,b) => b.currentAtk - a.currentAtk)[0];
-      return t ? { type:'unit', card:t } : null;
-    }
     case 'c71': { // ダモクレスの剣：ATKが高い敵ほど効率が高い
       const t = player.field.filter(c => c.type === 'ユニット').sort((a,b) => b.currentAtk - a.currentAtk)[0];
       return t ? { type:'unit', card:t } : null;
@@ -625,11 +622,6 @@ function getAINormalSpellTarget(card, ai, player) {
     // ===== 単体バフ =====
 
     // ===== 単体除去 =====
-    case 'c47': { // 破壊の言霊：最高ATKのユニット/陣地を破壊
-      const t = player.field.filter(c => c.type === 'ユニット' || c.type === '陣地')
-        .sort((a,b) => (b.currentAtk||0) - (a.currentAtk||0))[0];
-      return t ? { type:'unit', card:t } : null;
-    }
     case 'c73': { // リリス：守護・障壁・高ATK優先
       const t = player.field.filter(c => c.type === 'ユニット')
         .sort((a,b) => {
@@ -653,10 +645,6 @@ function getAINormalSpellTarget(card, ai, player) {
     }
 
     // ===== 陣地破壊 =====
-    case 'c61': { // 万陣破：相手の陣地を狙う
-      const t = player.field.filter(c => c.type === '陣地')[0];
-      return t ? { type:'unit', card:t } : null;
-    }
 
     // ===== 鏡写し =====
     case 'c90': { // HPがATKより高い敵を弱体化
@@ -666,10 +654,6 @@ function getAINormalSpellTarget(card, ai, player) {
     }
 
     // ===== フィニッシャー =====
-    case 'c76': { // 星を落とす魔法：盤面ATK合計+8で削りきれる時のみ
-      const fieldAtk = ai.field.filter(c => c.type === 'ユニット').reduce((s,u) => s + u.currentAtk, 0);
-      return (fieldAtk + 8 >= player.hp) ? { type:'face' } : null;
-    }
 
     // ===== 全体除去 =====
     case 'c52': case 'c86': { // ラグナロク・ハルマゲドン：相手盤面が自分より強い時のみ
@@ -681,6 +665,11 @@ function getAINormalSpellTarget(card, ai, player) {
     // ===== 全体ダメージ・全体デバフ：敵ユニットがいる時のみ =====
     case 'c81': case 'c72':
       return player.field.some(c => c.type === 'ユニット') ? { type:'face' } : null;
+
+    case 'c99': { // 奪取：最高ATKの敵ユニット、いなければ不使用
+      const t = player.field.filter(c => c.type === 'ユニット').sort((a,b) => b.currentAtk - a.currentAtk)[0];
+      return t ? { type:'unit', card:t } : null;
+    }
 
     // ===== ターゲット不要系（ドロー・マナ・全体バフ・トークンなど） =====
     default:

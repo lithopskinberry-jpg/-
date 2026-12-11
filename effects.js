@@ -12,10 +12,10 @@ function onCardEnterField(pl, bc) {
   if (id === 'c48') { // スーサイドロー
     pl.sotListeners.push({ uid, fn: () => {
       if (!pl.field.some(c => c.uid === uid)) return;
-      pl.hp -= 1;
+      // 仕様決定：自傷もダメージとして扱い、被ダメ時効果（c74メガイラ）を誘発する
+      dealDamage(pl, 1);
       drawCard(pl);
       addLog(`${pl === G.player ? 'あなた' : 'AI'}はファウストの契約書：1点ダメージ＆1ドロー`, 'damage');
-      checkHp(pl);
     }});
   }
   if (id === 'c93') { // ミルメコレオ：自・相手ターン開始時にATKとHPを入れ替え
@@ -163,7 +163,7 @@ function onCardEnterField(pl, bc) {
     pl.spellListeners.push({ uid, fn: () => {
       const self = pl.field.find(c => c.uid === uid);
       if (!self || self.effect === '【無効化済み】') return;
-      self.currentAtk++; self.currentHp++;
+      self.currentAtk++; self.currentHp++; self.hp++; // 仕様決定：バフは最大HPも増やす
       addLog('スペルシナジー：+1/+1', 'heal');
     }});
   }
@@ -196,6 +196,7 @@ function onCardEnterField(pl, bc) {
       if (!self || self.effect === '【無効化済み】') return;
       self.currentAtk++;
       self.currentHp++;
+      self.hp++; // 仕様決定：バフは最大HPも増やす
       addLog(`ユニコーン発動：+1/+1`, 'heal');
     }});
   }
@@ -230,6 +231,7 @@ function onCardEnterField(pl, bc) {
       if (checkShield(lowestHp)) { addLog('メガイラ：障壁に弾かれた', 'damage'); return; }
       lowestHp.currentHp -= 1;
       addLog(`メガイラ発動：「${lowestHp.name}」に1点`, 'damage');
+      cleanDeadUnits();
     }});
   }
 
@@ -291,13 +293,12 @@ function applyNullify(unit) {
 
 // カードがフィールドから離れたとき、そのuidのリスナーをすべて解除する
 function onCardLeaveField(pl, uid) {
-  // 天魔の魔女(c100)が場を離れる場合、シジルコスト割引を解除
-  if (pl === G.player) {
-    const leaving = pl.field.find(c => c.uid === uid);
-    if (leaving && leaving.id === 'c100') {
-      G.player.sigilDiscount = Math.max(0, (G.player.sigilDiscount || 0) - 2);
-      addLog('天魔の魔女が場を離れた：シジルコストが元に戻った', 'damage');
-    }
+  // 天魔の魔女(c100)が場を離れる場合、シジルコスト割引を解除（AI側も同じ）
+  // 無効化済みの場合は applyNullify で解除済みなので二重に引かない
+  const leaving = pl.field.find(c => c.uid === uid);
+  if (leaving && leaving.id === 'c100' && leaving.effect !== '【無効化済み】') {
+    pl.sigilDiscount = Math.max(0, (pl.sigilDiscount || 0) - 2);
+    addLog('天魔の魔女が場を離れた：シジルコストが元に戻った', 'damage');
   }
   pl.sotListeners           = pl.sotListeners.filter(l => l.uid !== uid);
   pl.eotListeners           = pl.eotListeners.filter(l => l.uid !== uid);

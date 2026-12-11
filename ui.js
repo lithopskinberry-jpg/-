@@ -197,7 +197,11 @@ function renderField(elId, field, isPlayer) {
           // 宣言駆動の対象選択：side/zone から対象可否を決める
           const side = chooseEffect.target.side;
           const sideOk = side === 'any' ? true : side === 'ally' ? isPlayer : !isPlayer;
-          if (sideOk && card.type === 'ユニット') {
+          const zone = chooseEffect.target.zone;
+          const zoneOk = zone === 'shrine' ? card.type === '陣地'
+            : zone === 'unitOrShrine' ? (card.type === 'ユニット' || card.type === '陣地')
+            : card.type === 'ユニット';
+          if (sideOk && zoneOk) {
             cardEl.classList.add('targetable');
             cardEl.onclick = () => onClickTarget({type:'unit', card, isAlly: isPlayer});
           }
@@ -215,23 +219,9 @@ function renderField(elId, field, isPlayer) {
             }
           }
         }
-        // 単体除去(c47)
-        if (G.targetingMode?.card?.id === 'c47') {
-          if (!isPlayer && (card.type === 'ユニット' || card.type === '陣地')) {
-            cardEl.classList.add('targetable');
-            cardEl.onclick = () => onClickTarget({type:'unit', card});
-          }
-        }
         // アヌビスの天秤(c80)：敵ユニットのみ対象
         if (G.targetingMode?.card?.id === 'c80') {
           if (!isPlayer && card.type === 'ユニット') {
-            cardEl.classList.add('targetable');
-            cardEl.onclick = () => onClickTarget({type:'unit', card});
-          }
-        }
-        // 陣地破壊(c61): 自分・相手どちらの陣地も対象にできる
-        if (G.targetingMode?.card?.id === 'c61') {
-          if (card.type === '陣地') {
             cardEl.classList.add('targetable');
             cardEl.onclick = () => onClickTarget({type:'unit', card});
           }
