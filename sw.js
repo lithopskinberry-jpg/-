@@ -1,25 +1,39 @@
-// 更新を配るときはこのバージョンを上げる（キャッシュ優先のため、上げないと古い dcg.html が残る）
-const CACHE_NAME = 'dcg-v8';
+// ネットワーク優先（HTML/JS/manifest）＋キャッシュ優先（画像/アイコン）
+// 開くたびに最新版を取りに行き、オフライン時はキャッシュで起動する。
+// そのため、更新のたびにキャッシュ名を上げる必要は基本的にない
+// （キャッシュの掃除をしたいときだけ上げる）。
+const CACHE_NAME = 'dcg-v9';
 
-const MUST_CACHE = [
-  './',
+// ネットワーク優先にするファイル（更新がすぐ反映されてほしいもの）
+const NETWORK_FIRST = [
   './dcg.html',
+  './manifest.json',
   './cards.js',
+  './core.js',
+  './effects.js',
+  './ai.js',
+  './ui.js',
+  './online.js',
+  './game_sync.js',
+];
+
+const ICONS = [
+  './icon-192.png',
+  './icon-512.png',
+  './icon-maskable-512.png',
+  './icon-180.png',
 ];
 
 // カード画像 c1〜c120（存在しないものは無視）
 const CARD_IMAGES = Array.from({length: 120}, (_, i) => `./card/c${i + 1}.jpg`);
 
-// インストール時：必須ファイルは確実に、画像は失敗を無視してキャッシュ
+// インストール時：HTMLは確実に、JS・アイコン・画像は失敗を無視してキャッシュ
 self.addEventListener('install', event => {
   event.waitUntil(
     caches.open(CACHE_NAME).then(async cache => {
-      // 必須ファイルは確実にキャッシュ（失敗したらエラー）
-      await cache.addAll(MUST_CACHE);
-
-      // 画像は1枚ずつ試みて、失敗しても無視して続行
+      await cache.add('./dcg.html');
       await Promise.allSettled(
-        CARD_IMAGES.map(url =>
+        [...NETWORK_FIRST, ...ICONS, ...CARD_IMAGES].map(url =>
           fetch(url).then(res => {
             if (res.ok) return cache.put(url, res);
           }).catch(() => {})
@@ -40,11 +54,48 @@ self.addEventListener('activate', event => {
   self.clients.claim();
 });
 
-// リクエスト時：キャッシュ優先、なければネットワーク
+function isNetworkFirst(url, request) {
+  if (request.mode === 'navigate') return true;
+  const path = url.pathname;
+  return NETWORK_FIRST.some(p => path.endsWith(p.slice(1)));
+}
+
+// リクエスト時：
+// - HTML/JS/manifest はネットワーク優先（取れたらキャッシュも更新、失敗時はキャッシュ）
+// - 画像・アイコン等はキャッシュ優先（なければネットワーク→キャッシュ保存）
 self.addEventListener('fetch', event => {
-  event.respondWith(
-    caches.match(event.request).then(cached => {
-      return cached || fetch(event.request);
-    })
-  );
+  const { request } = event;
+  if (request.method !== 'GET') return;
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return; // 外部（Firebase等）は素通し
+
+  if (isNetworkFirst(url, request)) {
+    event.respondWith(
+      fetch(request).then(res => {
+        if (res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then(cache => cache.put(request, copy));
+        }
+        return res;
+      }).catch(async () => {
+        const cached = await caches.match(request, { ignoreSearch: true });
+        if (cached) return cached;
+        if (request.mode === 'navigate') return caches.match('./dcg.html');
+        throw new Error('offline and not cached: ' + request.url);
+      })
+    );
+  } else {
+    event.respondWith(
+      caches.match(request).then(cached => {
+        if (cached) return cached;
+        return fetch(request).then(res => {
+          if (res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then(cache => cache.put(request, copy));
+          }
+          return res;
+        });
+      })
+    );
+  }
 });
