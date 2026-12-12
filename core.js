@@ -246,7 +246,96 @@ function makeDeck(cards) {
   return [...cards].map(c => ({...c, uid: Math.random()})).sort(() => Math.random() - 0.5);
 }
 
-function buildAIDeck(difficulty) {
+// AI用プリセットデッキ（12j）。難易度×シジルごとに構築済みデッキを用意し、
+// 対戦ごとにその中からランダムに選ぶ。表記は「カードID*枚数」の空白区切りで、
+// 30枚・同名2枚まで・至高は各1枚まで合計3枚まで、という既存ルールに従う。
+// やさしいはシジル共通の緩い構築3種（重い・回復寄り・スペル寄り）、
+// ふつうはシジルごとに標準構築1種、つよいはシジルの個性に合わせた構築2種。
+const AI_PRESET_DECKS = {
+  easy: {
+    any: [
+      // 重い構築：序盤に動けず手札が詰まりやすい
+      'c13*2 c25*2 c33*2 c34*2 c43*2 c26*2 c45*2 c55*2 c20*2 c40*2 c22*2 c54 c56 c58 c59 c51 c52 c31 c39',
+      // 回復寄り：圧力が低く、回復が余りやすい
+      'c13*2 c22*2 c32*2 c39*2 c41*2 c30*2 c37*2 c8*2 c15*2 c27*2 c36*2 c20*2 c42 c54 c88 c45 c19 c23',
+      // スペル寄り：盤面を作るユニットが少ない
+      'c13*2 c25*2 c33*2 c15*2 c6*2 c11*2 c19*2 c20*2 c21*2 c22*2 c32*2 c39*2 c31*2 c62*2 c69*2',
+    ],
+  },
+  normal: {
+    burn:   ['c63*2 c6*2 c13*2 c14*2 c25*2 c26*2 c10*2 c31*2 c20*2 c11*2 c33*2 c35*2 c38*2 c58 c70 c61 c23'],
+    mid:    ['c1*2 c6*2 c7*2 c9*2 c13*2 c25*2 c19*2 c69*2 c23*2 c45*2 c20*2 c11*2 c51 c46 c54 c35 c61 c70'],
+    draw:   ['c6*2 c13*2 c25*2 c27*2 c29*2 c95*2 c33*2 c10*2 c31*2 c20*2 c62*2 c72*2 c52 c47 c61 c70 c23 c24'],
+    heal:   ['c8*2 c15*2 c27*2 c30*2 c37*2 c22*2 c32*2 c41*2 c13*2 c25*2 c20*2 c11*2 c42 c54 c45 c61 c70 c23'],
+    buff:   ['c1*2 c6*2 c13*2 c25*2 c33*2 c19*2 c69*2 c23*2 c12*2 c45*2 c20*2 c21*2 c54 c46 c35 c61 c70 c24'],
+    debuff: ['c8*2 c15*2 c27*2 c36*2 c5*2 c21*2 c89*2 c97*2 c31*2 c11*2 c20*2 c82*2 c52 c47 c73 c61 c70 c24'],
+  },
+  hard: {
+    burn: [
+      // 速攻：低コスト速攻と本体ダメージで詰める
+      'c63*2 c9*2 c6*2 c65*2 c14*2 c13*2 c10*2 c68*2 c26*2 c35*2 c38*2 c31*2 c20*2 c58 c59 c75 c87',
+      // ミッドレンジ：盤面を取りながら焦熱で削る
+      'c63*2 c6*2 c65*2 c13*2 c14*2 c25*2 c26*2 c28*2 c31*2 c39*2 c33*2 c43*2 c20*2 c58 c59 c87 c75',
+    ],
+    mid: [
+      // 横展開：トークンと全体バフ
+      'c63*2 c6*2 c7*2 c9*2 c13*2 c67*2 c19*2 c69*2 c23*2 c12*2 c45*2 c20*2 c51 c46 c54 c60 c87 c75',
+      // 守護盤面：守護で受けて全体バフで押し返す
+      'c13*2 c6*2 c8*2 c15*2 c25*2 c27*2 c36*2 c45*2 c19*2 c69*2 c20*2 c39*2 c51 c46 c54 c53 c87 c75',
+    ],
+    draw: [
+      // スペルシナジー：ドローとスペルで回す
+      'c13*2 c25*2 c26*2 c29*2 c95*2 c33*2 c10*2 c31*2 c20*2 c62*2 c92*2 c39*2 c52 c47 c85 c87 c75 c61',
+      // コントロール：守護・睡眠・無効化で受けて全体除去
+      'c13*2 c8*2 c15*2 c27*2 c36*2 c50*2 c82*2 c28*2 c97*2 c31*2 c39*2 c20*2 c52 c86 c99 c47 c61 c87',
+    ],
+    heal: [
+      // ユニコーン軸：回復で育てる
+      'c13*2 c15*2 c27*2 c36*2 c30*2 c37*2 c4*2 c22*2 c32*2 c39*2 c41*2 c20*2 c42 c88 c54 c45 c87 c75',
+      // ドレイン軸：回復しながら盤面で勝つ
+      'c13*2 c18*2 c25*2 c30*2 c33*2 c37*2 c22*2 c32*2 c41*2 c39*2 c20*2 c31*2 c88 c42 c54 c59 c87 c75',
+    ],
+    buff: [
+      // 横展開バフ：小型を並べて全体バフと鼓舞で殴る
+      'c9*2 c63*2 c6*2 c66*2 c14*2 c13*2 c19*2 c69*2 c23*2 c12*2 c45*2 c20*2 c54 c46 c60 c75 c87 c35',
+      // 大型バフ：中型〜大型にバフを重ねる
+      'c65*2 c13*2 c25*2 c26*2 c33*2 c43*2 c44*2 c69*2 c19*2 c23*2 c20*2 c39*2 c54 c56 c60 c53 c87 c75',
+    ],
+    debuff: [
+      // 睡眠・デバフコントロール
+      'c15*2 c27*2 c36*2 c5*2 c11*2 c89*2 c97*2 c82*2 c25*2 c31*2 c39*2 c20*2 c52 c47 c73 c61 c87 c75',
+      // トレード寄り：衰弱と相性のいい盤面・除去
+      'c13*2 c8*2 c17*2 c15*2 c74*2 c92*2 c84*2 c5*2 c71*2 c90*2 c31*2 c20*2 c73 c82 c50 c52 c87 c61',
+    ],
+  },
+};
+
+// プリセット表記をカード配列に展開する（不正なIDは無視）
+function expandPresetDeck(spec) {
+  const deck = [];
+  for (const part of String(spec).split(/\s+/).filter(Boolean)) {
+    const [id, n] = part.split('*');
+    const card = ALL_CARDS.find(c => c.id === id);
+    if (!card) continue;
+    const count = Math.max(1, parseInt(n || '1', 10) || 1);
+    for (let i = 0; i < count; i++) deck.push({...card, uid: Math.random()});
+  }
+  return deck;
+}
+
+function buildAIDeck(difficulty, sigilId) {
+  const bySigil = AI_PRESET_DECKS[difficulty];
+  const specs = bySigil && (bySigil[sigilId] || bySigil.any);
+  if (specs && specs.length > 0) {
+    const spec = specs[Math.floor(Math.random() * specs.length)];
+    const deck = expandPresetDeck(spec);
+    if (deck.length === 30) return deck.sort(() => Math.random() - 0.5);
+  }
+  // プリセットがない組み合わせは従来の重み付け生成にフォールバックする
+  return buildAIWeightedDeck(difficulty);
+}
+
+function buildAIWeightedDeck(difficulty) {
   const deck = [];
   // canAddCardはplayerDeckを参照するため、ここではインライン判定
   const canAdd = (c) => {
@@ -361,7 +450,7 @@ function startGame() {
     enemy: {
       hp: 25, maxHp: 25,
       mana: 0, maxMana: 0,
-      deck: buildAIDeck(aiDifficulty),
+      deck: buildAIDeck(aiDifficulty, aiSigil.id),
       hand: [],
       field: [],
       sigil: {...aiSigil},

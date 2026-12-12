@@ -678,6 +678,24 @@ function aiHardHasFaceLethal(ai, player) {
   return dmg >= player.hp;
 }
 
+// 相手盤面からの圧力（次ターンに本体へ通る打点と危険度）
+// 小型が複数並んでいるときに「顔を詰めるか盤面を取るか」を判断する材料にする。
+function aiHardBoardPressure(ai, player) {
+  const enemyUnits = player.field.filter(c => c.type === 'ユニット');
+  const aura = getAuraBonus(player);
+  // 睡眠中でも次ターンには起きるので、打点としては数える
+  const incoming = enemyUnits
+    .reduce((sum, u) => sum + Math.max(0, u.currentAtk + aura.atk), 0);
+  // 自分に守護がいれば本体への打点は大きく減る（隠密は無視して通る）
+  const myGuard = ai.field.some(c => c.type === 'ユニット' && (c.keyword || '').includes('守護'));
+  const faceIncoming = myGuard
+    ? enemyUnits.filter(u => (u.keyword || '').includes('隠密'))
+        .reduce((sum, u) => sum + Math.max(0, u.currentAtk + aura.atk), 0)
+    : incoming;
+  const ratio = ai.hp > 0 ? faceIncoming / ai.hp : 1;
+  return {enemyCount: enemyUnits.length, incoming, faceIncoming, ratio};
+}
+
 // 攻撃1回の損得評価（1手先の結果を見る）
 function aiHardAttackScore(attacker, ai, player, target) {
   const atkAura = getAuraBonus(ai);
@@ -693,6 +711,11 @@ function aiHardAttackScore(attacker, ai, player, target) {
     let score = atkVal * pressure;
     if (aggressive) score *= 1.15;
     if (boardOriented) score *= 0.9;
+    // 相手盤面の打点で次ターンに死ぬ圏内なら、リーサル／詰め切れる場面を除き
+    // 顔面より盤面処理を優先する（小型が複数並んだ場面で詰め続けない）
+    const bp = aiHardBoardPressure(ai, player);
+    if (bp.ratio >= 1 && player.hp > 10) score *= 0.7;
+    else if (bp.ratio >= 0.6 && player.hp > 12) score *= 0.85;
     // ドレインで回復できるなら追加価値
     if ((attacker.keyword || '').includes('ドレイン')) score += Math.min(atkVal, ai.maxHp - ai.hp) * 0.5;
     return score;
@@ -730,8 +753,21 @@ function aiHardAttackScore(attacker, ai, player, target) {
   let score = 0;
   if (defenderDies) {
     score += defValue * 1.1;
-    // オーバーキル分は割り引く（大きな攻撃者は守護処理に使わず温存する）
-    score -= Math.max(0, damageDealt - defHp) * 0.15;
+    // 倒した敵が今後与え続けたはずの打点も価値に入れる。
+    // 小型でも複数並ぶと合計打点が本体を削るため、盤面の圧力が高いほど重く見る。
+    const bp = aiHardBoardPressure(ai, player);
+    let futureRate = 0.1;
+    if (bp.ratio >= 1) futureRate = 1.2;
+    else if (bp.ratio >= 0.6) futureRate = 0.7;
+    else if (bp.ratio >= 0.4) futureRate = 0.4;
+    if (bp.enemyCount >= 3) futureRate += 0.35;
+    score += defVal * futureRate;
+    // 一方的に取れる有利トレード（反撃で死なず、相手だけ倒れる）は少し加点
+    if (!attackerDies && defVal < atkHp && damageDealt <= defHp) score += 0.3;
+    // オーバーキル分は割り引く（大きな攻撃者は守護処理に使わず温存する）。
+    // ただし盤面が危険なときは割り引きを弱め、小型処理をためらわない。
+    const overkillRate = bp.ratio >= 0.6 ? 0.05 : 0.15;
+    score -= Math.max(0, damageDealt - defHp) * overkillRate;
     // 守護を除去すると本体への道が開く
     if ((defender.keyword || '').includes('守護')) score += 2.0;
     // 貫通の超過ダメージ
