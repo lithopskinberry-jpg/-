@@ -132,17 +132,23 @@ function triggerOppEndOfTurn(pl) {
 function endTurn() {
   if (G.gameOver) return;
   if (G.phase === 'discard') { addLog('捨てるカードを選んでください', null); return; }
+  // オンラインHost: 専用処理（Guestターン開始＋snapshot push）に委譲
+  if (G.onlineMode && Online.myRole === 'host') { playerEndTurnOnline(); return; }
   triggerEndOfTurn(G.player);
   triggerOppEndOfTurn(G.enemy);
   cleanDeadUnits();
   checkHp(G.player);
   checkHp(G.enemy);
-  if (G.gameOver) return;
+  if (G.gameOver) {
+    // オンラインGuest: 終了時効果で決着してもHostに伝えてsnapshotで確定させる
+    if (G.onlineMode) sendAction({ type: 'end-turn' });
+    return;
+  }
 
   G.selectedCard = null;
   G.phase = 'main';
 
-  // ===== オンラインモード =====
+  // ===== オンラインモード（Guest） =====
   if (G.onlineMode) {
     // ターン終了を相手に送信
     sendAction({ type: 'end-turn' });

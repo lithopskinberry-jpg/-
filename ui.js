@@ -292,6 +292,10 @@ function renderHand() {
         G.player.hand.splice(idx, 1);
         G.phase = 'main';
         G.discardMode = false;
+        if (G.onlineMode && !G._applyingGuestAction) {
+          if (Online.myRole === 'host') hostPushSnapshot();
+          else sendAction({ type: 'discard', handIdx: idx });
+        }
         renderAll();
       };
     } else if (G.isPlayerTurn) {

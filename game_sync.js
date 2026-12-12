@@ -36,7 +36,7 @@ const SyncRng = (() => {
     return a;
   }
 
-  return { seed, next, int, shuffle };
+  return { seed, next, int, shuffle, getState: () => _state };
 })();
 
 
@@ -183,18 +183,28 @@ async function hostPushSnapshot() {
   if (!Online.roomId || Online.myRole !== 'host') return;
 
   // RNG状態をGに保存してシリアライズ
-  G._rngState = SyncRng._state;
+  G._rngState = SyncRng.getState();
+  // snapshot専用の単調増加seq（Guestアクションのseqとは分離する）
+  Online.snapshotSeq = (Online.snapshotSeq || 0) + 1;
   const snap = serializeState(G);
-  snap.seq = Online.actionSeq;
+  snap.seq = Online.snapshotSeq;
 
   try {
     const db = firebase.database();
     await db.ref(`rooms/${Online.roomId}/state`).set({
       snapshot: snap,
       turn: G.turn,
-      seq: Online.actionSeq,
+      seq: Online.snapshotSeq,
       updatedAt: firebase.database.ServerValue.TIMESTAMP,
     });
+    // 決着後は部屋データを後始末する（Guestが最終snapshotを受け取る猶予を置く）
+    if (G.gameOver && !Online._cleanupScheduled) {
+      Online._cleanupScheduled = true;
+      const roomId = Online.roomId;
+      setTimeout(() => {
+        firebase.database().ref(`rooms/${roomId}`).remove().catch(() => {});
+      }, 60000);
+    }
   } catch (e) {
     console.error('[Sync] hostPushSnapshot failed:', e);
   }
@@ -208,6 +218,8 @@ function guestApplySnapshot(snap) {
   if (!snap) return;
 
   const isFirstSnapshot = !G || !G.onlineMode;
+  // c62の捨てる選択中なら、snapshotで盤面が差し替わっても選択状態を維持する
+  const wasDiscarding = !isFirstSnapshot && G.phase === 'discard';
 
   G = deserializeState(snap);
   G.onlineMode  = true;
@@ -220,9 +232,10 @@ function guestApplySnapshot(snap) {
   G.isPlayerTurn = !G.isPlayerTurn;
 
   G.selectedCard = null;
-  G.phase        = 'main';
+  G.phase        = wasDiscarding ? 'discard' : 'main';
+  G.discardMode  = wasDiscarding;
 
-  Online.actionSeq = snap.seq || 0;
+  Online.lastSnapshotSeq = snap.seq || 0;
 
   // 初回snapshot受信時 → ゲーム画面に遷移してマリガンを表示
   if (isFirstSnapshot) {
@@ -279,11 +292,14 @@ async function sendAction(action) {
   Online.actionSeq = (Online.actionSeq || 0) + 1;
   const seq = Online.actionSeq;
 
+  // 呼び出し側は {type, handIdx, targetType, ...} の平坦な形と
+  // {type, payload:{...}} の形が混在しているため、どちらでも詳細を送る
+  const { type, payload: nested, ...rest } = action;
   const payload = {
     uid: Online.myUid,
     seq: seq,
-    type: action.type,
-    payload: action.payload || {},
+    type: type,
+    payload: nested || rest,
     ts: firebase.database.ServerValue.TIMESTAMP,
   };
 
@@ -304,27 +320,33 @@ function hostStartListeningActions() {
 
   const db = firebase.database();
   Online.actionSeq = Online.actionSeq || 0;
+  // アクションは到着順に直列処理する（play-card→discard等の順序を守る）
+  let queue = Promise.resolve();
 
-  db.ref(`rooms/${Online.roomId}/actions`).on('child_added', async (snap) => {
+  db.ref(`rooms/${Online.roomId}/actions`).on('child_added', (snap) => {
     const action = snap.val();
     if (!action) return;
+    queue = queue.then(async () => {
+      // Guestからのアクションのみ処理
+      if (action.uid !== Online.guestUid) return;
+      // 過去に処理済みのseqは無視
+      if (action.seq <= Online.lastAppliedSeq) return;
 
-    // 過去に処理済みのseqは無視
-    if (action.seq <= Online.lastAppliedSeq) return;
-    Online.lastAppliedSeq = action.seq;
+      // Hostのターン中の通常アクションは無視するが、マリガン完了は常時受け付ける
+      // （Host先攻だとGuestのマリガン完了がHostターン中に届くため）
+      if (G.isPlayerTurn && action.type !== 'mulligan-done') {
+        Online.lastAppliedSeq = action.seq;
+        return;
+      }
 
-    // Guestからのアクションのみ処理
-    if (action.uid !== Online.guestUid) return;
-
-    // Hostのターン中のアクションは無視
-    if (G.isPlayerTurn) return; // Hostのターン = Guestは操作不可
-
-    try {
-      await applyGuestAction(action.type, action.payload);
-      await hostPushSnapshot();
-    } catch (e) {
-      console.error('[Sync] applyGuestAction failed:', e, action);
-    }
+      try {
+        await applyGuestAction(action.type, action.payload || {});
+        Online.lastAppliedSeq = action.seq;
+        await hostPushSnapshot();
+      } catch (e) {
+        console.error('[Sync] applyGuestAction failed:', e, action);
+      }
+    });
   });
 }
 
@@ -341,20 +363,29 @@ async function applyGuestAction(type, payload) {
   // 一時反転ヘルパー
   const withGuestPerspective = (fn) => {
     const tmp = G.player;
+    const prevTurn = G.isPlayerTurn;
     G.player  = G.enemy;
     G.enemy   = tmp;
     G.isPlayerTurn = true; // Guest側は「自分のターン」として処理
-    fn();
-    G.player  = G.enemy;
-    G.enemy   = tmp;
-    G.isPlayerTurn = false; // 処理後にHostのターンフラグに戻す
+    G._applyingGuestAction = true; // 適用中の再送信・選択UI表示を抑止する
+    try {
+      fn();
+    } finally {
+      G._applyingGuestAction = false;
+      // 反転を正確に戻す（player=Host, enemy=Guest）
+      const guest = G.player;
+      G.player  = tmp;
+      G.enemy   = guest;
+      G.isPlayerTurn = prevTurn;
+    }
   };
 
   switch (type) {
     case 'play-card': {
       const { handIdx, targetType, targetSide, targetIdx, targetIdxs } = payload;
-      const target = resolveTarget(targetType, targetSide, targetIdx, targetIdxs, true);
       withGuestPerspective(() => {
+        // 対象解決は盤面反転の中で行う（targetSide:'player' はGuestの場）
+        const target = resolveTarget(targetType, targetSide, targetIdx, targetIdxs, true);
         executePlayCard(G.player, handIdx, target);
       });
       break;
@@ -390,8 +421,8 @@ async function applyGuestAction(type, payload) {
 
     case 'use-sigil': {
       const { sigilId, targetType, targetSide, targetIdx } = payload;
-      const target = resolveTarget(targetType, targetSide, targetIdx, null, true);
       withGuestPerspective(() => {
+        const target = resolveTarget(targetType, targetSide, targetIdx, null, true);
         // G.player.sigilがguestのもの（反転済み）
         const cost = Math.max(0, 2 - (G.player.sigilDiscount || 0));
         if (G.player.mana < cost) return;
@@ -446,9 +477,9 @@ async function applyGuestAction(type, payload) {
       checkHp(G.enemy);
       if (G.gameOver) break;
 
-      // HostのターンへSwitchOver
+      // HostのターンへSwitchOver（ターン数は先攻の番に戻る時だけ進める）
       G.isPlayerTurn = true;
-      G.turn++;
+      if (G.playerFirst) G.turn++;
       addLog(`--- あなたのターン ${G.turn} ---`, 'important');
       startTurnOnline('host');
       break;
@@ -467,7 +498,29 @@ async function applyGuestAction(type, payload) {
       break;
     }
 
+    case 'sigil-change': {
+      // c100天魔の魔女：Guestが選んだシジルを適用する
+      const chosen = SIGIL_LIST.find(s => s.id === payload.sigilId);
+      if (chosen) {
+        G.enemy.sigil = { ...chosen };
+        addLog(`天魔の魔女：相手がシジルを「${chosen.name}」に変更`, 'important');
+      }
+      break;
+    }
+
     case 'mulligan-done': {
+      // Guestの引き直し結果（手札・デッキの並び）をuidで再現する
+      const { handUids, deckUids } = payload;
+      if (Array.isArray(handUids) && Array.isArray(deckUids)) {
+        const pool = new Map([...G.enemy.hand, ...G.enemy.deck].map(c => [String(c.uid), c]));
+        const hand = handUids.map(u => pool.get(String(u)));
+        const deck = deckUids.map(u => pool.get(String(u)));
+        if (hand.every(Boolean) && deck.every(Boolean) &&
+            hand.length + deck.length === pool.size) {
+          G.enemy.hand = hand;
+          G.enemy.deck = deck;
+        }
+      }
       Online.guestMulliganDone = true;
       checkBothMulliganDone();
       break;
@@ -499,7 +552,7 @@ function resolveTarget(targetType, targetSide, targetIdx, targetIdxs, isGuestPer
       const field = targetSide === 'player' ? myField : oppField;
       const card  = field[targetIdx];
       if (!card) return null;
-      return { type: 'unit', card };
+      return { type: 'unit', card, isAlly: targetSide === 'player' };
     }
 
     case 'shrine': {
@@ -514,7 +567,7 @@ function resolveTarget(targetType, targetSide, targetIdx, targetIdxs, isGuestPer
       const targets = targetIdxs.map(({ side, idx }) => {
         const field = side === 'player' ? myField : oppField;
         const card  = field[idx];
-        return card ? { type: 'unit', card } : null;
+        return card ? { type: 'unit', card, isAlly: side === 'player' } : null;
       }).filter(Boolean);
       return { type: 'multi', targets };
     }
@@ -526,63 +579,8 @@ function resolveTarget(targetType, targetSide, targetIdx, targetIdxs, isGuestPer
 
 
 // ========================================================
-// オンライン専用ターン開始処理
-// ========================================================
-function startTurnOnline(perspective) {
-  // perspective: 'host' | 'guest'
-  const isMyTurn = perspective === 'host' ? G.isPlayerTurn : !G.isPlayerTurn;
-
-  // 現在手番のプレイヤーを確定（Host視点のG）
-  const turnPl = G.isPlayerTurn ? G.player : G.enemy;
-  const oppPl  = G.isPlayerTurn ? G.enemy  : G.player;
-
-  // マナ増加
-  turnPl.maxMana = Math.min(10, turnPl.maxMana + 1);
-  turnPl.mana    = turnPl.maxMana;
-  turnPl.sigilUseCount = 0;
-
-  // ドロー（先攻1ターン目はなし）
-  const isFirstTurnFirstPlayer = G.turn === 1 && G.isPlayerTurn === G.playerFirst;
-  if (!isFirstTurnFirstPlayer) drawCard(turnPl);
-
-  // 睡眠解除・攻撃フラグリセット
-  turnPl.field.forEach(c => { c.hasAttacked = false; });
-
-  // SOTトリガー
-  triggerStartOfTurn(turnPl);
-  triggerOppStartOfTurn(oppPl);
-
-  // 確認バー非表示
-  const bar = document.getElementById('card-confirm-bar');
-  if (bar) bar.classList.remove('active');
-
-  // AI用スキップリストリセット
-  G.aiSkipCards = new Set();
-
-  if (G.isPlayerTurn) {
-    addLog(`--- あなたのターン ${G.turn} ---`, 'important');
-    document.getElementById('btn-end-turn').disabled = false;
-  } else {
-    addLog(`--- 相手のターン ${G.turn} ---`, 'important');
-    document.getElementById('btn-end-turn').disabled = true;
-  }
-
-  renderAll();
-}
-
-
-// ========================================================
 // マリガン完了チェック（Host側）
 // ========================================================
-function onlineMulliganDone() {
-  if (Online.myRole === 'host') {
-    Online.hostMulliganDone = true;
-  } else {
-    // Guest: Firebaseにmulligan-doneアクションを送信
-    sendAction({ type: 'mulligan-done', payload: {} });
-  }
-  checkBothMulliganDone();
-}
 
 function checkBothMulliganDone() {
   if (Online.myRole !== 'host') return;
@@ -615,7 +613,7 @@ async function reconnectAndRestore() {
       return;
     }
 
-    Online.actionSeq = data.seq || 0;
+    // snapshot seqはguestApplySnapshot側でlastSnapshotSeqに記録される
 
     if (Online.myRole === 'guest') {
       guestApplySnapshot(data.snapshot);

@@ -26,8 +26,10 @@ const Online = {
   myUid:             null,    // Firebase anonymous auth UID
   hostUid:           null,
   guestUid:          null,
-  actionSeq:         0,       // 次に送信/期待するアクションシーケンス番号
+  actionSeq:         0,       // Guestが送信するアクションのシーケンス番号
   lastAppliedSeq:    0,       // Hostが最後に適用したアクションseq
+  snapshotSeq:       0,       // Hostがpushするsnapshotの単調増加seq
+  lastSnapshotSeq:   0,       // Guestが最後に適用したsnapshot seq
   hostMulliganDone:  false,
   guestMulliganDone: false,
   wasDisconnected:   false,
@@ -195,6 +197,9 @@ function hostStartGame(setup) {
   Online.guestMulliganDone = false;
   Online.actionSeq         = 0;
   Online.lastAppliedSeq    = 0;
+  Online.snapshotSeq       = 0;
+  Online.lastSnapshotSeq   = 0;
+  Online._cleanupScheduled = false;
 
   // Guestのアクション受信開始
   hostStartListeningActions();
@@ -222,8 +227,8 @@ function guestStartListeningState() {
     const data = snap.val();
     if (!data || !data.snapshot) return;
 
-    // すでに適用済みのseqは無視
-    if (data.seq <= Online.actionSeq) return;
+    // すでに適用済みのsnapshotは無視（アクションseqとは別物）
+    if (data.seq <= Online.lastSnapshotSeq) return;
 
     guestApplySnapshot(data.snapshot);
   });
@@ -250,6 +255,7 @@ function playerEndTurnOnline() {
   }
 
   G.isPlayerTurn = false;
+  if (!G.playerFirst) G.turn++; // 先攻（Guest）の番に戻る時だけターン数を進める
   G.selectedCard = null;
   G.phase        = 'main';
 
@@ -347,8 +353,12 @@ function onlineMulliganDone() {
     Online.hostMulliganDone = true;
     checkBothMulliganDone();
   } else {
-    // Guest: Firebaseにmulligan-doneを送信
-    sendAction({ type: 'mulligan-done', payload: {} });
+    // Guest: 引き直し結果（手札・デッキの並び）を添えてmulligan-doneを送信
+    sendAction({
+      type: 'mulligan-done',
+      handUids: G.player.hand.map(c => String(c.uid)),
+      deckUids: G.player.deck.map(c => String(c.uid)),
+    });
     showLobbyMessage('相手のマリガンを待っています...');
     // 実際のゲーム開始はHostのsnapshotを受信次第
   }
@@ -387,13 +397,20 @@ async function createRoom() {
   try {
     if (!Online.myUid) await firebaseSignIn();
 
-    // 6文字の大文字英数字IDを生成（紛らわしい文字を除外）
+    // 6文字の大文字英数字IDを生成（紛らわしい文字を除外）。既存部屋と衝突したら作り直す
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    let roomId = '';
-    for (let i = 0; i < 6; i++) roomId += chars[Math.floor(Math.random() * chars.length)];
-
     const db  = firebase.database();
-    const ref = db.ref(`rooms/${roomId}`);
+    let roomId = '';
+    let ref = null;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      roomId = '';
+      for (let i = 0; i < 6; i++) roomId += chars[Math.floor(Math.random() * chars.length)];
+      ref = db.ref(`rooms/${roomId}`);
+      const existing = await ref.child('meta').get();
+      if (!existing.val()) break;
+      ref = null;
+    }
+    if (!ref) throw new Error('ルームIDの生成に失敗しました。もう一度お試しください');
 
     await ref.set({
       meta: {
@@ -436,7 +453,7 @@ async function createRoom() {
 async function joinRoom() {
   const roomInput = document.getElementById('lobby-room-id-input');
   const joinBtn   = document.getElementById('btn-join-room');
-  const id = roomInput ? roomInput.value.trim() : '';
+  const id = roomInput ? roomInput.value.trim().toUpperCase() : '';
 
   if (!id) { alert('ルームIDを入力してください'); return; }
   if (joinBtn) { joinBtn.disabled = true; joinBtn.textContent = '参加中...'; }
@@ -494,6 +511,8 @@ function cleanupOnline() {
   Online.myRole  = null;
   Online.actionSeq = 0;
   Online.lastAppliedSeq = 0;
+  Online.snapshotSeq = 0;
+  Online.lastSnapshotSeq = 0;
 }
 
 

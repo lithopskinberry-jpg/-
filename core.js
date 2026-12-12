@@ -551,13 +551,13 @@ function startTurn() {
   if (G.isPlayerTurn) {
     addLog('--- あなたのターン ' + G.turn + ' ---', 'important');
     document.getElementById('btn-end-turn').disabled = false;
-    if (G.onlineMode && Online.myRole === 'host') hostPushState();
+    if (G.onlineMode && Online.myRole === 'host') hostPushSnapshot();
     renderAll();
   } else if (G.onlineMode) {
     // オンライン（Host視点）: 相手=Guestのターン。Guestのアクション待ち
     addLog('--- 相手のターン ' + G.turn + ' ---', 'important');
     document.getElementById('btn-end-turn').disabled = true;
-    if (Online.myRole === 'host') hostPushState();
+    if (Online.myRole === 'host') hostPushSnapshot();
     renderAll();
   } else {
     addLog('--- AIのターン ' + G.turn + ' ---', 'important');
@@ -1180,7 +1180,10 @@ function applyDeclaredEffect(pl, source, effect, target) {
         // c62ジャーンの書：2ドローして1枚捨てる（プレイヤーは選択UI、AIは自動）
         for (let i = 0; i < (effect.amount || 2); i++) drawCard(pl);
         addLog(`${effect.amount || 2}枚ドロー`, 'important');
-        if (pl === G.player) {
+        if (pl === G.player && G._applyingGuestAction) {
+          // HostがGuest操作を適用中：捨てる選択はGuest側で行い、discardアクションで届く
+          addLog('相手が捨てるカードを選んでいます', null);
+        } else if (pl === G.player) {
           G.discardMode = true;
           G.phase = 'discard';
           addLog('捨てるカードを選んでください', null);
@@ -1214,7 +1217,10 @@ function applyDeclaredEffect(pl, source, effect, target) {
         // c100天魔の魔女：登場時シジル変更＋場にいる限りコスト割引
         // 割引の解除は onCardLeaveField / applyNullify が宣言（discount）を読んで行う
         pl.sigilDiscount = (pl.sigilDiscount || 0) + (effect.discount || 0);
-        if (pl === G.player) {
+        if (pl === G.player && G._applyingGuestAction) {
+          // HostがGuest操作を適用中：選択はGuest側で行い、sigil-changeアクションで届く
+          addLog('天魔の魔女：相手がシジルを選んでいます', 'important');
+        } else if (pl === G.player) {
           addLog('天魔の魔女：シジルコストが2下がった', 'important');
           showSigilChangeModal();
         } else {
@@ -1349,8 +1355,42 @@ function applyCounterIfAny(pl, card) {
   return true;
 }
 
+// オンラインGuest送信用アクションを組み立てる（対象indexは呼び出し時点の盤面で確定）
+function buildOnlineAction(type, target, extra) {
+  if (!G.onlineMode || G._applyingGuestAction) return null;
+  if (typeof Online === 'undefined' || Online.myRole === 'host') return null;
+  const actionObj = { type, ...extra };
+  if (target) {
+    if (target.type === 'face') {
+      actionObj.targetType = 'face';
+    } else if (target.type === 'ally') {
+      actionObj.targetType = 'ally-face';
+    } else if ((target.type === 'unit' || target.type === 'shrine') && target.card) {
+      actionObj.targetType = target.type;
+      const pIdx = G.player.field.indexOf(target.card);
+      const eIdx = G.enemy.field.indexOf(target.card);
+      if (pIdx !== -1) { actionObj.targetSide = 'player'; actionObj.targetIdx = pIdx; }
+      else if (eIdx !== -1) { actionObj.targetSide = 'enemy'; actionObj.targetIdx = eIdx; }
+    } else if (target.type === 'multi' && target.targets) {
+      actionObj.targetType = 'multi';
+      actionObj.targetIdxs = target.targets.map(t => {
+        if (!t.card) return null;
+        const pIdx = G.player.field.indexOf(t.card);
+        const eIdx = G.enemy.field.indexOf(t.card);
+        if (pIdx !== -1) return { side: 'player', idx: pIdx };
+        if (eIdx !== -1) return { side: 'enemy', idx: eIdx };
+        return null;
+      }).filter(Boolean);
+    }
+  }
+  return actionObj;
+}
+
 function executePlayCard(pl, handIdx, target) {
   const card = pl.hand[handIdx];
+  // オンラインGuest送信分は、実行で盤面が変わる前に対象indexを確定しておく
+  // （対象が死亡して場から消えると、実行後ではindexが取れなくなるため）
+  const onlineAction = buildOnlineAction('play-card', target, { handIdx });
   pl.mana -= effectiveCost(card);
   pl.hand.splice(handIdx, 1);
 
@@ -1421,8 +1461,8 @@ function executePlayCard(pl, handIdx, target) {
 
     addLog(`${isPlayer?'あなた':'AI'}が「${card.name}」を使用`, 'important');
     // スペルのダメージ・回復数字用に、解決前のHPと座標を捕捉する
-    const spellSnap = captureSpellSnapshot(card);
-    animSpellCutin(card);
+    const spellSnap = G._applyingGuestAction ? null : captureSpellSnapshot(card);
+    if (!G._applyingGuestAction) animSpellCutin(card);
     applySpell(pl, card, target, isPlayer);
 
     // 自スペル使用時リスナーを発火（ホムンクルス等）
@@ -1432,7 +1472,7 @@ function executePlayCard(pl, handIdx, target) {
     [...oppPl.oppSpellListeners].forEach(l => l.fn(pl));
 
     // 差分は今確定させ、表示はカットイン（0.7秒）が引く頃に遅らせる
-    showSpellNumberPopups(spellSnap);
+    if (spellSnap) showSpellNumberPopups(spellSnap);
   }
 
   G.targetingMode = null;
@@ -1449,48 +1489,15 @@ function executePlayCard(pl, handIdx, target) {
   checkHp(pl);
 
   // オンライン：自分のカードプレイを送信
-  // Host: G適用済みのためhostPushStateのみ / Guest: actionsに送信
-  if (G.onlineMode && pl === G.player) {
+  // Host: G適用済みのためhostPushSnapshotのみ / Guest: actionsに送信
+  // HostがGuest操作を適用中（盤面反転中）はここでは送らない（適用後にまとめてpush）
+  if (G.onlineMode && pl === G.player && !G._applyingGuestAction) {
     if (Online.myRole === 'host') {
-      hostPushState();
-    } else {
-      const actionObj = {
-        type: 'play-card',
-        handIdx: handIdx,
-      };
-      if (target) {
-        if (target.type === 'face') {
-          actionObj.targetType = 'face';
-        } else if (target.type === 'ally') {
-          actionObj.targetType = 'ally-face';
-        } else if (target.type === 'unit' && target.card) {
-          actionObj.targetType = 'unit';
-          const pIdx = G.player.field.indexOf(target.card);
-          const eIdx = G.enemy.field.indexOf(target.card);
-          if (pIdx !== -1) { actionObj.targetSide = 'player'; actionObj.targetIdx = pIdx; }
-          else if (eIdx !== -1) { actionObj.targetSide = 'enemy'; actionObj.targetIdx = eIdx; }
-        } else if (target.type === 'shrine' && target.card) {
-          actionObj.targetType = 'shrine';
-          const pIdx = G.player.field.indexOf(target.card);
-          const eIdx = G.enemy.field.indexOf(target.card);
-          if (pIdx !== -1) { actionObj.targetSide = 'player'; actionObj.targetIdx = pIdx; }
-          else if (eIdx !== -1) { actionObj.targetSide = 'enemy'; actionObj.targetIdx = eIdx; }
-        } else if (target.type === 'multi' && target.targets) {
-          actionObj.targetType = 'multi';
-          actionObj.targetIdxs = target.targets.map(t => {
-            if (!t.card) return null;
-            const pIdx = G.player.field.indexOf(t.card);
-            const eIdx = G.enemy.field.indexOf(t.card);
-            if (pIdx !== -1) return { side: 'player', idx: pIdx };
-            if (eIdx !== -1) return { side: 'enemy', idx: eIdx };
-            return null;
-          }).filter(Boolean);
-        }
-      }
-      sendAction(actionObj);
+      hostPushSnapshot();
+    } else if (onlineAction) {
+      sendAction(onlineAction);
     }
   }
-
   if (!G.gameOver) renderAll();
 }
 
@@ -1962,9 +1969,16 @@ function playerAttackTarget(target) {
 
   // 攻撃アニメーション→結果確定＋即時再描画＋ダメージ数字（animation-1）
   animAttack(attacker, true).then(() => {
+    // オンラインGuest: Hostのsnapshotが先に届いて盤面が差し替わっていたら、
+    // ローカル解決はしない（snapshotが正本。二重にダメージが入るのを防ぐ）
+    if (G.onlineMode && Online.myRole !== 'host' &&
+        !G.player.field.some(c => c.uid === attackerUid)) {
+      renderAll();
+      return;
+    }
     return resolveAttackWithRender(G.player, attacker, opp, target);
   }).then(() => {
-    if (G.onlineMode && Online.myRole === 'host') hostPushState();
+    if (G.onlineMode && Online.myRole === 'host') hostPushSnapshot();
     renderAll();
   });
 }
@@ -2066,6 +2080,10 @@ function showSigilChangeModal() {
       G.player.sigil = {...s};
       addLog(`天魔の魔女：シジルを「${s.name}」に変更`, 'important');
       modal.style.display = 'none';
+      if (G.onlineMode && !G._applyingGuestAction) {
+        if (Online.myRole === 'host') hostPushSnapshot();
+        else sendAction({ type: 'sigil-change', sigilId: s.id });
+      }
       renderAll();
     };
     list.appendChild(btn);
@@ -2102,6 +2120,7 @@ function useSigil() {
 
 function executeSigil(target) {
   const hp = G.player.sigil;
+  const onlineAction = buildOnlineAction('use-sigil', target, { sigilId: hp.id });
   const sigilSnap = captureSigilSnapshot(G.player, G.enemy, target);
   G.player.mana -= getSigilCost();
   G.player.sigilUseCount++;
@@ -2159,30 +2178,12 @@ function executeSigil(target) {
   checkHp(G.enemy);
 
   // オンライン：シジル使用を送信
-  if (G.onlineMode) {
+  if (G.onlineMode && !G._applyingGuestAction) {
     if (Online.myRole === 'host') {
-      hostPushState();
-    } else {
-      const actionObj = {
-        type: 'use-sigil',
-        sigilId: hp.id,
-      };
-      if (target) {
-        if (target.type === 'face') {
-          actionObj.targetType = 'face';
-        } else if (target.type === 'ally') {
-          actionObj.targetType = 'ally-face';
-        } else if (target.card) {
-          actionObj.targetType = 'unit';
-          const pIdx = G.player.field.indexOf(target.card);
-          const eIdx = G.enemy.field.indexOf(target.card);
-          if (pIdx !== -1) { actionObj.targetSide = 'player'; actionObj.targetIdx = pIdx; }
-          else if (eIdx !== -1) { actionObj.targetSide = 'enemy'; actionObj.targetIdx = eIdx; }
-        }
-      }
-      sendAction(actionObj);
+      hostPushSnapshot();
+    } else if (onlineAction) {
+      sendAction(onlineAction);
     }
   }
-
   renderSigilResult(sigilSnap);
 }
