@@ -32,6 +32,265 @@ function onClickTarget(target) {
   }
 }
 
+// ===== DRAG ATTACK（ドラッグで攻撃対象を選ぶ。タップ選択と併用） =====
+// 座標はすべて clientX/clientY と getBoundingClientRect のビューポート座標で統一する。
+// SVGオーバーレイは position:fixed で viewBox を付けないため、
+// ユーザー単位＝CSSピクセルとなり、拡大縮小・スクロール・回転でも線がずれない。
+const DRAG_ATTACK_THRESHOLD = 10; // px。これ未満の移動はタップとして扱う
+let _dragAttack = null; // {pointerId, uid, startX, startY, active, hoverEl, hoverTarget}
+let _dragAttackSuppressClickUntil = 0;
+let _dragAttackClickGuardInstalled = false;
+
+// --- 純粋関数（Nodeテスト対象） ---
+function dragAttackIsDrag(dx, dy, threshold) {
+  const t = threshold == null ? DRAG_ATTACK_THRESHOLD : threshold;
+  return dx * dx + dy * dy >= t * t;
+}
+function dragAttackPointInRect(x, y, rect, pad) {
+  const p = pad == null ? 6 : pad;
+  return x >= rect.left - p && x <= rect.right + p && y >= rect.top - p && y <= rect.bottom + p;
+}
+// candidates: [{rect, ...}] から点を含むものを返す。重なったら面積の小さい方を優先
+function dragAttackHitTest(candidates, x, y) {
+  let best = null, bestArea = Infinity;
+  for (const c of candidates) {
+    if (dragAttackPointInRect(x, y, c.rect)) {
+      const area = c.rect.width * c.rect.height;
+      if (area < bestArea) { best = c; bestArea = area; }
+    }
+  }
+  return best;
+}
+function dragAttackRectCenter(rect) {
+  return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+}
+function dragAttackCanStart(card) {
+  return !!(G.isPlayerTurn && !G.gameOver &&
+    (G.phase === 'main' || G.phase === 'attack-select') &&
+    card && card.type === 'ユニット' && !card.sleeping && !card.hasAttacked);
+}
+// info: {type:'face'} または {type:'unit', defVal, defHp, atkHp, lethal}
+function dragAttackPreviewText(atkVal, info) {
+  if (info.type === 'face') return `本体に ${atkVal} ダメージ`;
+  let s = `与ダメージ ${atkVal} ／ 反撃 ${info.defVal}`;
+  if (info.lethal) s += '（撃破）';
+  else if (info.atkHp != null && info.defVal >= info.atkHp) s += '（返り討ち注意）';
+  return s;
+}
+
+// --- DOM ---
+function ensureDragAttackOverlay() {
+  let svg = document.getElementById('drag-attack-overlay');
+  if (svg) return svg;
+  const NS = 'http://www.w3.org/2000/svg';
+  svg = document.createElementNS(NS, 'svg');
+  svg.id = 'drag-attack-overlay';
+  const mk = (tag, attrs) => {
+    const el = document.createElementNS(NS, tag);
+    for (const k in attrs) el.setAttribute(k, attrs[k]);
+    svg.appendChild(el);
+    return el;
+  };
+  mk('line', { id: 'drag-attack-line-glow', stroke: 'rgba(80,180,255,0.45)', 'stroke-width': 11, 'stroke-linecap': 'round' });
+  mk('line', { id: 'drag-attack-line', stroke: '#cdefff', 'stroke-width': 3.5, 'stroke-linecap': 'round' });
+  mk('circle', { id: 'drag-attack-origin', r: 7, fill: 'rgba(127,212,255,0.9)' });
+  mk('circle', { id: 'drag-attack-tip', r: 11, fill: 'none', stroke: '#7fd4ff', 'stroke-width': 3 });
+  document.body.appendChild(svg);
+  const prev = document.createElement('div');
+  prev.id = 'drag-attack-preview';
+  document.body.appendChild(prev);
+  return svg;
+}
+
+function installDragAttackClickGuard() {
+  if (_dragAttackClickGuardInstalled) return;
+  _dragAttackClickGuardInstalled = true;
+  // ドラッグ直後に発火する click（タップ選択の誤発動）を握りつぶす
+  document.addEventListener('click', (e) => {
+    if (Date.now() < _dragAttackSuppressClickUntil) {
+      e.stopPropagation();
+      e.preventDefault();
+    }
+  }, true);
+}
+
+function attachDragAttack(cardEl, idx) {
+  cardEl.addEventListener('pointerdown', (e) => {
+    if (e.button != null && e.button !== 0) return;
+    const unit = G.player.field[idx];
+    if (!dragAttackCanStart(unit)) return;
+    installDragAttackClickGuard();
+    _dragAttack = {
+      pointerId: e.pointerId, uid: unit.uid,
+      startX: e.clientX, startY: e.clientY,
+      active: false, hoverEl: null, hoverTarget: null,
+    };
+    window.addEventListener('pointermove', onDragAttackMove, { passive: false });
+    window.addEventListener('pointerup', onDragAttackUp);
+    window.addEventListener('pointercancel', onDragAttackCancel);
+  });
+}
+
+function removeDragAttackListeners() {
+  window.removeEventListener('pointermove', onDragAttackMove);
+  window.removeEventListener('pointerup', onDragAttackUp);
+  window.removeEventListener('pointercancel', onDragAttackCancel);
+}
+
+function hideDragAttackOverlay() {
+  const svg = document.getElementById('drag-attack-overlay');
+  if (svg) svg.style.display = 'none';
+  const prev = document.getElementById('drag-attack-preview');
+  if (prev) prev.style.display = 'none';
+  if (_dragAttack && _dragAttack.hoverEl) _dragAttack.hoverEl.classList.remove('drag-hover');
+}
+
+function collectDragAttackCandidates() {
+  // 既存タップ選択で .targetable が付いた要素だけを対象にする（守護ルール等をそのまま継承）
+  const list = [];
+  const ef = document.getElementById('enemy-field');
+  if (ef) {
+    [...ef.children].forEach((el, i) => {
+      const card = G.enemy.field[i];
+      if (card && el.classList.contains('targetable')) {
+        list.push({ el, rect: el.getBoundingClientRect(), target: { type: 'unit', card } });
+      }
+    });
+  }
+  const ep = document.getElementById('enemy-portrait');
+  if (ep && ep.classList.contains('targetable')) {
+    list.push({ el: ep, rect: ep.getBoundingClientRect(), target: { type: 'face' } });
+  }
+  return list;
+}
+
+function updateDragAttack(e) {
+  const d = _dragAttack;
+  if (!d || !d.active) return;
+  const idx = G.player.field.findIndex(c => c.uid === d.uid);
+  const attacker = G.player.field[idx];
+  if (!attacker) { abortDragAttack(); return; }
+
+  // 攻撃元ユニットの中心（再描画後の要素から毎回測る）
+  let origin = { x: d.startX, y: d.startY };
+  const pf = document.getElementById('player-field');
+  const atkEl = pf && pf.children[idx];
+  if (atkEl) origin = dragAttackRectCenter(atkEl.getBoundingClientRect());
+
+  const svg = ensureDragAttackOverlay();
+  svg.style.display = 'block';
+  const setLine = (id) => {
+    const line = document.getElementById(id);
+    line.setAttribute('x1', origin.x); line.setAttribute('y1', origin.y);
+    line.setAttribute('x2', e.clientX); line.setAttribute('y2', e.clientY);
+  };
+  setLine('drag-attack-line-glow');
+  setLine('drag-attack-line');
+  const oc = document.getElementById('drag-attack-origin');
+  oc.setAttribute('cx', origin.x); oc.setAttribute('cy', origin.y);
+  const tip = document.getElementById('drag-attack-tip');
+  tip.setAttribute('cx', e.clientX); tip.setAttribute('cy', e.clientY);
+
+  const hit = dragAttackHitTest(collectDragAttackCandidates(), e.clientX, e.clientY);
+  const hitEl = hit ? hit.el : null;
+  if (d.hoverEl !== hitEl) {
+    if (d.hoverEl) d.hoverEl.classList.remove('drag-hover');
+    if (hitEl) hitEl.classList.add('drag-hover');
+    d.hoverEl = hitEl;
+  }
+  d.hoverTarget = hit ? hit.target : null;
+
+  const prev = document.getElementById('drag-attack-preview');
+  if (hit) {
+    const atkVal = displayAtk(attacker, G.player);
+    let info;
+    if (hit.target.type === 'face') {
+      info = { type: 'face' };
+    } else {
+      const def = hit.target.card;
+      info = {
+        type: 'unit',
+        defVal: displayAtk(def, G.enemy),
+        defHp: displayHp(def, G.enemy),
+        atkHp: displayHp(attacker, G.player),
+        lethal: attacker.keyword?.includes('必殺') || displayHp(def, G.enemy) <= atkVal,
+      };
+    }
+    prev.textContent = dragAttackPreviewText(atkVal, info);
+    prev.style.display = 'block';
+    const px = Math.max(80, Math.min(window.innerWidth - 80, e.clientX));
+    prev.style.left = px + 'px';
+    prev.style.top = e.clientY + 'px';
+  } else {
+    prev.style.display = 'none';
+  }
+}
+
+function onDragAttackMove(e) {
+  const d = _dragAttack;
+  if (!d || e.pointerId !== d.pointerId) return;
+  if (!d.active) {
+    if (!dragAttackIsDrag(e.clientX - d.startX, e.clientY - d.startY)) return;
+    // ドラッグ開始：タップ選択と同じ状態（attack-select）に入って対象を光らせる
+    const idx = G.player.field.findIndex(c => c.uid === d.uid);
+    const unit = G.player.field[idx];
+    if (!dragAttackCanStart(unit)) { abortDragAttack(); return; }
+    d.active = true;
+    G.selectedCard = { source: 'field', idx };
+    G.phase = 'attack-select';
+    showAttackCancelBar(unit.name);
+    renderAll();
+    setStatus(`「${unit.name}」の攻撃対象へドラッグ`);
+  }
+  e.preventDefault();
+  if (G.phase !== 'attack-select') { abortDragAttack(); return; }
+  updateDragAttack(e);
+}
+
+function abortDragAttack() {
+  // 外部要因で状態が変わった場合の後始末のみ（盤面状態には触らない）
+  hideDragAttackOverlay();
+  removeDragAttackListeners();
+  _dragAttack = null;
+}
+
+function finishDragAttack(commit) {
+  const d = _dragAttack;
+  hideDragAttackOverlay();
+  removeDragAttackListeners();
+  _dragAttack = null;
+  if (!d || !d.active) return; // タップ：従来の click に任せる
+  _dragAttackSuppressClickUntil = Date.now() + 400;
+  if (commit && d.hoverTarget) {
+    // 既存の攻撃経路（AI戦・オンライン sendAction 含む）をそのまま使う
+    playerAttackTarget(d.hoverTarget);
+  } else {
+    // キャンセル（攻撃キャンセルボタンと同じ後始末）
+    G.selectedCard = null;
+    G.phase = 'main';
+    const bar = document.getElementById('card-confirm-bar');
+    bar.classList.remove('active');
+    document.getElementById('confirm-play-btn').style.display = '';
+    document.getElementById('confirm-cancel-btn').textContent = 'キャンセル';
+    showCardDetail(null);
+    setStatus('カードを選択してください');
+    renderAll();
+  }
+}
+
+function onDragAttackUp(e) {
+  const d = _dragAttack;
+  if (!d || e.pointerId !== d.pointerId) return;
+  if (d.active) updateDragAttack(e); // 離した位置で最終判定
+  finishDragAttack(true);
+}
+
+function onDragAttackCancel(e) {
+  const d = _dragAttack;
+  if (!d || e.pointerId !== d.pointerId) return;
+  finishDragAttack(false);
+}
+
 // ===== RENDER =====
 function renderAll() {
   if (!G.player) return;
@@ -220,6 +479,12 @@ function renderField(elId, field, isPlayer) {
           }
         }
       }
+    }
+
+    // ドラッグ攻撃（タップ選択と併用。攻撃可能な自ユニットのみ）
+    if (isPlayer && dragAttackCanStart(card)) {
+      cardEl.classList.add('drag-attacker');
+      attachDragAttack(cardEl, idx);
     }
 
     // Click to select/attack (player) / show detail (enemy)
