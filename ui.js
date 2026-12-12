@@ -458,6 +458,7 @@ function updateDragPlay(e) {
   if (!d || !d.active) return;
   d.ghost.style.left = (e.clientX - d.grabDX) + 'px';
   d.ghost.style.top = (e.clientY - d.grabDY) + 'px';
+  d.ghost.style.transform = `scale(1.06) rotate(${presentationDragTilt(e.clientX - d.startX)}deg)`;
 
   const label = ensureDragPlayLabel();
   label.style.display = 'block';
@@ -596,13 +597,179 @@ function onDragPlayCancel(e) {
   finishDragPlay(false);
 }
 
+
+// ===== PRESENTATION（演出強化 12h。表示のみ・ルール／同期には触らない） =====
+// シジル別背景・召喚／破壊演出・ターン帯・リーダー反応を、renderAll の
+// 前後差分（場のuid・本体HP・ターン側）から検出して出す。AI・オンライン
+// 相手の行動も、再描画が走る限り同じ経路で演出が出る。
+// 振動（バイブレーション）はユーザーの希望により使わない。
+const SIGIL_THEMES = {
+  burn:   { name: '焦熱', color: 'rgba(255,92,40,0.30)',  glow: 'rgba(255,120,50,0.20)' },
+  mid:    { name: '召喚', color: 'rgba(150,90,255,0.28)', glow: 'rgba(170,120,255,0.18)' },
+  draw:   { name: '叡智', color: 'rgba(60,140,255,0.28)', glow: 'rgba(90,170,255,0.18)' },
+  heal:   { name: '治癒', color: 'rgba(46,204,113,0.26)', glow: 'rgba(80,230,150,0.16)' },
+  buff:   { name: '鼓舞', color: 'rgba(255,190,60,0.28)', glow: 'rgba(255,210,90,0.18)' },
+  debuff: { name: '衰弱', color: 'rgba(90,200,220,0.26)', glow: 'rgba(120,220,235,0.16)' },
+};
+const SIGIL_THEME_FALLBACK = { name: '', color: 'rgba(74,158,255,0.18)', glow: 'rgba(74,158,255,0.10)' };
+
+// --- 純粋関数（Nodeテスト対象） ---
+function presentationSigilTheme(sigilId) {
+  return SIGIL_THEMES[sigilId] || SIGIL_THEME_FALLBACK;
+}
+function presentationTurnLabel(isPlayerTurn, onlineMode) {
+  if (isPlayerTurn) return 'あなたのターン';
+  return onlineMode ? '相手のターン' : 'AIのターン';
+}
+function presentationIsLowHp(hp) {
+  return hp > 0 && hp <= 8; // 既存の info-hp.low と同じ閾値
+}
+// prev/cur は uid 配列。追加（召喚）と消失（破壊）を返す
+function presentationDiffUids(prev, cur) {
+  const prevSet = new Set(prev), curSet = new Set(cur);
+  return {
+    added: cur.filter(u => !prevSet.has(u)),
+    removed: prev.filter(u => !curSet.has(u)),
+  };
+}
+// ドラッグ中のカードの傾き（横移動量から角度。±8度に制限）
+function presentationDragTilt(dx) {
+  const deg = Math.max(-8, Math.min(8, dx * 0.06));
+  return Math.round(deg * 10) / 10;
+}
+
+let _presState = null; // {player:Map, enemy:Map, playerHp, enemyHp, turnSide}
+let _presBannerTimer = null;
+
+function presentationApplySigilTheme() {
+  const board = document.getElementById('board');
+  if (!board || !board.style || typeof board.style.setProperty !== 'function') return;
+  const pTheme = presentationSigilTheme((G.player.sigil || {}).id);
+  const eTheme = presentationSigilTheme((G.enemy.sigil || {}).id);
+  // c100天魔の魔女等でシジルが変われば、次のrenderAllでここが追随する。
+  // CSS変数の遷移（@property）で色味が滑らかに変わる。
+  board.style.setProperty('--sigil-player-color', pTheme.color);
+  board.style.setProperty('--sigil-player-glow', pTheme.glow);
+  board.style.setProperty('--sigil-enemy-color', eTheme.color);
+  board.style.setProperty('--sigil-enemy-glow', eTheme.glow);
+  if (board.dataset) {
+    board.dataset.sigilPlayer = (G.player.sigil || {}).id || '';
+    board.dataset.sigilEnemy = (G.enemy.sigil || {}).id || '';
+  }
+}
+
+function presentationShowTurnBanner(isPlayerTurn) {
+  const banner = document.getElementById('turn-banner');
+  if (!banner) return;
+  banner.textContent = presentationTurnLabel(isPlayerTurn, G.onlineMode);
+  banner.className = 'turn-banner ' + (isPlayerTurn ? 'mine' : 'theirs');
+  // 再描画が続いても帯が再点滅しないよう、表示中はクラス付け直しで再発火させる
+  void banner.offsetWidth;
+  banner.classList.add('active');
+  if (_presBannerTimer) clearTimeout(_presBannerTimer);
+  _presBannerTimer = setTimeout(() => banner.classList.remove('active'), 1100);
+}
+
+function presentationCaptureField(elId, field) {
+  const map = new Map();
+  const el = document.getElementById(elId);
+  field.forEach((card, i) => {
+    if (card.uid == null) return;
+    const cardEl = el && el.children ? el.children[i] : null;
+    map.set(card.uid, {
+      el: cardEl || null,
+      rect: cardEl && typeof captureElRect === 'function' ? captureElRect(cardEl) : null,
+      clone: cardEl && cardEl.cloneNode ? cardEl.cloneNode(true) : null,
+      type: card.type,
+    });
+  });
+  return map;
+}
+
+function presentationDeathGhost(prevEntry) {
+  if (!prevEntry || !prevEntry.clone || !prevEntry.rect) return;
+  if (typeof document === 'undefined' || !document.body) return;
+  const ghost = prevEntry.clone;
+  ghost.removeAttribute && ghost.removeAttribute('id');
+  ghost.className = (ghost.className || '') + ' pres-death-ghost';
+  ghost.style.left = prevEntry.rect.left + 'px';
+  ghost.style.top = prevEntry.rect.top + 'px';
+  ghost.style.width = prevEntry.rect.width + 'px';
+  ghost.style.height = prevEntry.rect.height + 'px';
+  document.body.appendChild(ghost);
+  setTimeout(() => { if (ghost.remove) ghost.remove(); }, 520);
+}
+
+function presentationLeaderHit(isPlayer) {
+  const el = document.getElementById(isPlayer ? 'player-portrait' : 'enemy-portrait');
+  if (!el || !el.classList) return;
+  if (el.classList.contains('anim-damage')) return; // 既存の被弾揺れと二重にしない
+  el.classList.remove('anim-leader-hit');
+  void el.offsetWidth;
+  el.classList.add('anim-leader-hit');
+  setTimeout(() => el.classList.remove('anim-leader-hit'), 450);
+}
+
+// renderAll の最後に呼ぶ。差分検出のみで盤面状態は変更しない。
+function presentationAfterRender() {
+  if (!G.player || !G.enemy) return;
+  // HostがGuest操作を盤面反転して適用中は視点が逆なので判定しない。
+  // 反転を戻した後のrenderAllで差分が正しく検出される。
+  if (G._applyingGuestAction) return;
+
+  const curPlayer = presentationCaptureField('player-field', G.player.field);
+  const curEnemy = presentationCaptureField('enemy-field', G.enemy.field);
+  const turnSide = G.isPlayerTurn ? 'player' : 'enemy';
+
+  // 低HP警告（初回から毎回反映）
+  [['player-portrait', G.player.hp], ['enemy-portrait', G.enemy.hp]].forEach(([id, hp]) => {
+    const el = document.getElementById(id);
+    if (el && el.classList) el.classList.toggle('low-hp', presentationIsLowHp(hp));
+  });
+
+  const prev = _presState;
+  const bothEmpty = curPlayer.size === 0 && curEnemy.size === 0;
+  if (!prev || (bothEmpty && G.turn <= 1)) {
+    // 初回描画／新規対戦開始：演出なしで基準だけ記録する
+    _presState = { player: curPlayer, enemy: curEnemy,
+      playerHp: G.player.hp, enemyHp: G.enemy.hp, turnSide };
+    return;
+  }
+
+  // 召喚：前回どちらの場にも無かったuidが現れた（奪取等の移動は除く）
+  const prevAll = [...prev.player.keys(), ...prev.enemy.keys()];
+  const curAll = [...curPlayer.keys(), ...curEnemy.keys()];
+  const diff = presentationDiffUids(prevAll, curAll);
+  diff.added.forEach(uid => {
+    const entry = curPlayer.get(uid) || curEnemy.get(uid);
+    if (entry && entry.el && entry.el.classList) entry.el.classList.add('anim-summon');
+  });
+  // 破壊：前回あったuidがどちらの場からも消えた（移動は除く）
+  diff.removed.forEach(uid => {
+    presentationDeathGhost(prev.player.get(uid) || prev.enemy.get(uid));
+  });
+
+  // リーダー被弾（スペル等、既存の揺れが無い経路でも反応する）
+  if (G.player.hp < prev.playerHp) presentationLeaderHit(true);
+  if (G.enemy.hp < prev.enemyHp) presentationLeaderHit(false);
+
+  // ターン帯
+  if (turnSide !== prev.turnSide && !G.gameOver) {
+    presentationShowTurnBanner(G.isPlayerTurn);
+  }
+
+  _presState = { player: curPlayer, enemy: curEnemy,
+    playerHp: G.player.hp, enemyHp: G.enemy.hp, turnSide };
+}
+
 // ===== RENDER =====
 function renderAll() {
   if (!G.player) return;
 
   // HUD
   document.getElementById('hud-turn').textContent = `ターン ${G.turn}`;
-  document.getElementById('hud-phase').textContent = G.isPlayerTurn ? 'あなたのターン' : 'AIのターン';
+  document.getElementById('hud-phase').textContent = presentationTurnLabel(G.isPlayerTurn, G.onlineMode);
+  if (!G._applyingGuestAction) presentationApplySigilTheme();
 
   // Player info
   const pHpEl = document.getElementById('player-hp');
@@ -707,6 +874,7 @@ function renderAll() {
     if (G.phase === 'hero-targeting' && (G.player.sigil || selectedSigil).id === 'heal') onClickTarget({type:'ally'});
     else if (G.phase === 'targeting') onClickTarget({type:'face', owner: 'player'});
   };
+  presentationAfterRender();
 }
 
 function renderField(elId, field, isPlayer) {
