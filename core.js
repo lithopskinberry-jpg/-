@@ -948,12 +948,25 @@ function resolveDeclaredTargets(pl, source, effect, target) {
   }
 
   if (t.select === 'choose') {
-    // 複数対象（c82）：選択済みリストをそのまま使う。未選択なら宣言のフォールバック
+    // 複数対象（c82）：選択済みリストも宣言の side/zone で検証する
+    // （オンラインの細工ペイロードで自軍を対象にできないようにする）
     if ((t.count || 1) > 1) {
+      const validMulti = (card) => {
+        if (!card || card.type !== 'ユニット') return false;
+        const inAlly = pl.field.includes(card);
+        const inEnemy = opp.field.includes(card);
+        return t.side === 'any' ? (inAlly || inEnemy)
+          : t.side === 'ally' ? inAlly
+          : inEnemy;
+      };
       if (target && target.type === 'multi' && target.targets && target.targets.length > 0) {
-        return target.targets.filter(x => x && x.card).map(x => ({type: 'unit', card: x.card}));
+        const seen = new Set();
+        return target.targets
+          .filter(x => x && validMulti(x.card) && !seen.has(x.card) && seen.add(x.card))
+          .slice(0, t.count)
+          .map(x => ({type: 'unit', card: x.card}));
       }
-      if (target && target.card) return [{type: 'unit', card: target.card}];
+      if (target && target.card) return validMulti(target.card) ? [{type: 'unit', card: target.card}] : [];
       if (t.fallback === 'highestAtk') {
         return opp.field.filter(c => c.type === 'ユニット')
           .sort((a, b) => b.currentAtk - a.currentAtk)
@@ -1318,6 +1331,11 @@ function applyDeclaredEffect(pl, source, effect, target) {
       }
       case 'swapStats': {
         // c90鏡写し：対象ユニットのATKとHPを入れ替える（現在値ベース）
+        // 相手ユニット対象はマイナス効果として障壁で無効化、自軍対象はバフとして素通り
+        if (tgt && tgt.type === 'unit' && opp.field.includes(tgt.card) && checkShield(tgt.card)) {
+          logSuppressed = true;
+          break;
+        }
         if (tgt && tgt.type === 'unit') {
           swapBefore = { atk: tgt.card.currentAtk, hp: tgt.card.currentHp };
           tgt.card.currentAtk = swapBefore.hp;
@@ -1660,7 +1678,8 @@ function dealDamage(pl, amount) {
   }
 }
 
-// 障壁チェック：敵からの効果を受ける前に呼ぶ。trueなら無効化（呼び元はreturnする）
+// 障壁チェック：不利益なダメージ・効果を受ける前に呼ぶ（発生源は問わない）。
+// trueなら無効化（呼び元はreturnする）。回復・バフ等の利益効果では呼ばない
 // 相手ユニットへのデバフを障壁チェック付きで適用する汎用関数
 // dAtk/dHp には負の値を渡す（例: ATK-1なら dAtk=-1, dHp=0）
 // オーラ込みの実効値に対してデバフを計算し、結果が0未満にならないよう制限する
@@ -1693,10 +1712,12 @@ function checkShield(unit) {
   return false;
 }
 
+// 実際に与えたダメージ量を返す（障壁で無効化されたら0、オーバーキル分は含まない）
 function dealDamageToUnit(unit, amount) {
-  if (checkShield(unit)) return;
+  if (checkShield(unit)) return 0;
   const ownerPl = G.player.field.includes(unit) ? G.player : G.enemy;
   const hpBonus = getAuraBonus(ownerPl).hp;
+  const dealt = Math.max(0, Math.min(amount, unit.currentHp + hpBonus));
   unit.currentHp -= amount;
   const displayRemain = Math.max(0, unit.currentHp + hpBonus);
   addLog(`「${unit.name}」に${amount}点ダメージ (残HP: ${displayRemain})`, 'damage');
@@ -1704,6 +1725,7 @@ function dealDamageToUnit(unit, amount) {
 
   // ユニット被ダメ時リスナー発火（そのユニットのオーナー側のリスナーを呼ぶ）
   [...ownerPl.unitDamagedListeners].forEach(l => l.fn(unit));
+  return dealt;
 }
 
 function triggerDeathrattle(unit, pl) {
@@ -1837,9 +1859,11 @@ function resolveAttackWithRender(atkPl, attacker, defPl, target) {
     defenderHp: defCard ? defCard.currentHp : null,
     atkHp: atkPl.hp,
     defHp: defPl.hp,
-    // 必殺（currentHp=-999）で差分が巨大になったときの表示用フォールバック
+    // 必殺でHPが0まで落ちても、数字は実際に与えたダメージ分だけ表示する
     atkVal: attacker.currentAtk + getAuraBonus(atkPl).atk,
     defVal: defCard ? defCard.currentAtk + getAuraBonus(defPl).atk : 0,
+    atkDeathtouch: attacker.keyword.includes('必殺'),
+    defDeathtouch: defCard ? defCard.keyword.includes('必殺') : false,
   };
 
   executeAttack(atkPl, attacker, defPl, target);
@@ -1849,16 +1873,16 @@ function resolveAttackWithRender(atkPl, attacker, defPl, target) {
   renderAll(); // ← 攻撃1回ごとにHP・死亡・本体HPを即時反映する
 
   const promises = [new Promise(r => setTimeout(r, 600))];
-  const dmgText = (delta, fallback) => {
-    const v = delta > 99 ? fallback : delta;
+  const dmgText = (delta, fallback, deathtouch) => {
+    const v = deathtouch ? Math.min(delta, fallback) : delta;
     return v > 0 ? '-' + v : null;
   };
   if (defCard) {
     const delta = before.defenderHp - defCard.currentHp;
-    const text = dmgText(delta, before.atkVal);
+    const text = dmgText(delta, before.atkVal, before.atkDeathtouch);
     if (text) { showNumberPopup(rects.defender, text, 'damage'); promises.push(animDamage(defCard)); }
     const counter = before.attackerHp - attacker.currentHp;
-    const counterText = dmgText(counter, before.defVal);
+    const counterText = dmgText(counter, before.defVal, before.defDeathtouch);
     if (counterText) { showNumberPopup(rects.attacker, counterText, 'damage'); promises.push(animDamage(attacker)); }
   }
   const faceDelta = before.defHp - defPl.hp;
@@ -2107,9 +2131,11 @@ function executeAttack(atkPl, attacker, defPl, target) {
   const atkVal = attacker.currentAtk + atkBonus.atk;
 
   if (target.type === 'face') {
+    const dealtFace = Math.max(0, Math.min(atkVal, defPl.hp));
     dealDamage(defPl, atkVal);
     addLog(`「${attacker.name}」がリーダーに${atkVal}点攻撃`, 'damage');
-    if (attacker.keyword.includes('ドレイン')) applyHeal(atkPl, atkVal, attacker);
+    // ドレイン：実際に与えたダメージ分だけ回復（オーバーキル分は回復しない）
+    if (attacker.keyword.includes('ドレイン') && dealtFace > 0) applyHeal(atkPl, dealtFace, attacker);
 
   } else if (target.type === 'unit') {
     const defender = target.card;
@@ -2120,37 +2146,40 @@ function executeAttack(atkPl, attacker, defPl, target) {
     const atkFirst = attacker.keyword.includes('先制');
     const defFirst = defender.keyword.includes('先制');
 
+    // 1回の打撃：実ダメージ基準でドレイン回復と必殺を判定する。
+    // 障壁で無効化されれば実ダメージ0で、ドレインも必殺も発動しない。
+    const strike = (srcPl, src, dstPl, dst, val) => {
+      const dealt = dealDamageToUnit(dst, val);
+      if (src.keyword.includes('ドレイン') && dealt > 0) applyHeal(srcPl, dealt, src);
+      // 必殺：ダメージを与えたときに相手を破壊する
+      if (src.keyword.includes('必殺') && dealt > 0 &&
+          dst.currentHp + getAuraBonus(dstPl).hp > 0) {
+        dst.currentHp = -getAuraBonus(dstPl).hp; // 実効HPを0にする
+      }
+      return dealt;
+    };
+
+    const defHpBefore = defender.currentHp + defBonus.hp;
+    let dealtToDef = 0;
     if (atkFirst && !defFirst) {
-      // Attacker hits first
-      dealDamageToUnit(defender, atkVal);
-      // Draining
-      if (attacker.keyword.includes('ドレイン')) applyHeal(atkPl, atkVal, attacker);
+      dealtToDef = strike(atkPl, attacker, defPl, defender, atkVal);
       if (defender.currentHp + defBonus.hp > 0) {
-        dealDamageToUnit(attacker, defVal);
-        if (defender.keyword.includes('ドレイン')) applyHeal(defPl, defVal, defender);
+        strike(defPl, defender, atkPl, attacker, defVal);
       }
     } else if (!atkFirst && defFirst) {
-      dealDamageToUnit(attacker, defVal);
-      if (defender.keyword.includes('ドレイン')) applyHeal(defPl, defVal, defender);
+      strike(defPl, defender, atkPl, attacker, defVal);
       if (attacker.currentHp + atkBonus.hp > 0) {
-        dealDamageToUnit(defender, atkVal);
-        if (attacker.keyword.includes('ドレイン')) applyHeal(atkPl, atkVal, attacker);
+        dealtToDef = strike(atkPl, attacker, defPl, defender, atkVal);
       }
     } else {
       // Simultaneous
-      dealDamageToUnit(defender, atkVal);
-      dealDamageToUnit(attacker, defVal);
-      if (attacker.keyword.includes('ドレイン')) applyHeal(atkPl, atkVal, attacker);
-      if (defender.keyword.includes('ドレイン')) applyHeal(defPl, defVal, defender);
+      dealtToDef = strike(atkPl, attacker, defPl, defender, atkVal);
+      strike(defPl, defender, atkPl, attacker, defVal);
     }
 
-    // 必殺: always kills
-    if (attacker.keyword.includes('必殺') && defender.currentHp + defBonus.hp > 0) { defender.currentHp = -999; }
-    if (defender.keyword.includes('必殺') && attacker.currentHp + atkBonus.hp > 0) { attacker.currentHp = -999; }
-
-    // 貫通: excess damage hits face（自身キーワード or 騒乱スタンピードオーラ）
-    if (hasPenetrate(attacker, atkPl) && defender.currentHp < 0) {
-      dealDamage(defPl, Math.abs(defender.currentHp));
+    // 貫通: 超過ダメージ分だけ本体へ（必殺によるHP0化は超過に含めない）
+    if (hasPenetrate(attacker, atkPl) && dealtToDef > 0 && atkVal > defHpBefore) {
+      dealDamage(defPl, atkVal - defHpBefore);
       addLog('貫通ダメージ！', 'damage');
     }
 
@@ -2238,10 +2267,22 @@ function executeSigil(target) {
   G.player.mana -= getSigilCost();
   G.player.sigilUseCount++;
 
+  // 対象制限：マイナス効果（焦熱・衰弱）は相手側のみ、回復・バフ（治癒・鼓舞）は自軍側のみ
+  const refundSigil = () => {
+    G.player.mana += getSigilCost();
+    G.player.sigilUseCount--;
+    G.phase = 'main';
+    clearTargetPrompt();
+    renderAll();
+  };
+  const targetInEnemy = target && target.card && G.enemy.field.includes(target.card);
+  const targetInAlly = target && target.card && G.player.field.includes(target.card);
+
   switch(hp.id) {
     case 'burn':
       if (target && target.type === 'face') { dealDamage(G.enemy, 1); }
-      else if (target && target.card) { dealDamageToUnit(target.card, 1); }
+      else if (targetInEnemy) { dealDamageToUnit(target.card, 1); }
+      else if (target && target.card) { refundSigil(); return; }
       else dealDamage(G.enemy, 1);
       addLog('シジル発動：焦熱', 'damage');
       break;
@@ -2255,31 +2296,18 @@ function executeSigil(target) {
       break;
     case 'heal':
       if (target && target.type === 'ally') applyHeal(G.player, 2, null);
-      else if (target && target.card && target.isAlly) target.card.currentHp = Math.min(target.card.hp, target.card.currentHp + 2);
+      else if (targetInAlly) target.card.currentHp = Math.min(target.card.hp, target.card.currentHp + 2);
+      else if (target && target.card) { refundSigil(); return; }
       else applyHeal(G.player, 2, null);
       addLog('シジル発動：治癒', 'heal');
       break;
     case 'buff':
-      if (!target || !target.card) {
-        G.player.mana += getSigilCost();
-        G.player.sigilUseCount--;
-        G.phase = 'main';
-        clearTargetPrompt();
-        renderAll();
-        return;
-      }
+      if (!targetInAlly) { refundSigil(); return; }
       target.card.currentAtk++;
       addLog('シジル発動：鼓舞', 'heal');
       break;
     case 'debuff':
-      if (!target || !target.card) {
-        G.player.mana += getSigilCost();
-        G.player.sigilUseCount--;
-        G.phase = 'main';
-        clearTargetPrompt();
-        renderAll();
-        return;
-      }
+      if (!targetInEnemy) { refundSigil(); return; }
       applyDebuffToUnit(target.card, -1, 0);
       addLog('シジル発動：衰弱', 'damage');
       break;

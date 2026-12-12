@@ -424,6 +424,17 @@ async function applyGuestAction(type, payload) {
       withGuestPerspective(() => {
         const target = resolveTarget(targetType, targetSide, targetIdx, null, true);
         // G.player.sigilがguestのもの（反転済み）
+        const hp = G.player.sigil;
+        // 対象制限の検証（細工ペイロード対策）：焦熱・衰弱は相手側のみ、治癒・鼓舞は自軍側のみ
+        const targetInEnemy = target && target.card && G.enemy.field.includes(target.card);
+        const targetInAlly = target && target.card && G.player.field.includes(target.card);
+        const targetOk =
+          hp.id === 'burn' ? ((target && target.type === 'face') || targetInEnemy || !target)
+          : hp.id === 'debuff' ? targetInEnemy
+          : hp.id === 'heal' ? ((target && target.type === 'ally') || targetInAlly || !target)
+          : hp.id === 'buff' ? targetInAlly
+          : true;
+        if (!targetOk) return;
         const cost = Math.max(0, 2 - (G.player.sigilDiscount || 0));
         if (G.player.mana < cost) return;
         if (G.player.sigilUseCount >= G.player.sigilMaxUse) return;
@@ -431,11 +442,10 @@ async function applyGuestAction(type, payload) {
         G.player.sigilUseCount++;
 
         // executeSigilのロジックをここに直接実装
-        const hp = G.player.sigil;
         switch (hp.id) {
           case 'burn':
             if (target && target.type === 'face') dealDamage(G.enemy, 1);
-            else if (target && target.card) dealDamageToUnit(target.card, 1);
+            else if (targetInEnemy) dealDamageToUnit(target.card, 1);
             else dealDamage(G.enemy, 1);
             addLog('（相手）シジル発動：焦熱', 'damage');
             break;
@@ -449,15 +459,15 @@ async function applyGuestAction(type, payload) {
             break;
           case 'heal':
             if (target && target.type === 'ally') applyHeal(G.player, 2, null);
-            else if (target && target.card && target.isAlly) target.card.currentHp = Math.min(target.card.hp, target.card.currentHp + 2);
+            else if (targetInAlly) target.card.currentHp = Math.min(target.card.hp, target.card.currentHp + 2);
             else applyHeal(G.player, 2, null);
             addLog('（相手）シジル発動：治癒', 'heal');
             break;
           case 'buff':
-            if (target && target.card) { target.card.currentAtk++; addLog('（相手）シジル発動：鼓舞', 'heal'); }
+            if (targetInAlly) { target.card.currentAtk++; addLog('（相手）シジル発動：鼓舞', 'heal'); }
             break;
           case 'debuff':
-            if (target && target.card) { applyDebuffToUnit(target.card, -1, 0); addLog('（相手）シジル発動：衰弱', 'damage'); }
+            if (targetInEnemy) { applyDebuffToUnit(target.card, -1, 0); addLog('（相手）シジル発動：衰弱', 'damage'); }
             break;
         }
         cleanDeadUnits();

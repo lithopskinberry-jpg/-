@@ -716,8 +716,8 @@ function aiHardAttackScore(attacker, ai, player, target) {
     const bp = aiHardBoardPressure(ai, player);
     if (bp.ratio >= 1 && player.hp > 10) score *= 0.7;
     else if (bp.ratio >= 0.6 && player.hp > 12) score *= 0.85;
-    // ドレインで回復できるなら追加価値
-    if ((attacker.keyword || '').includes('ドレイン')) score += Math.min(atkVal, ai.maxHp - ai.hp) * 0.5;
+    // ドレインで回復できるなら追加価値（実ダメージ分のみ）
+    if ((attacker.keyword || '').includes('ドレイン')) score += Math.min(atkVal, player.hp, ai.maxHp - ai.hp) * 0.5;
     return score;
   }
 
@@ -734,16 +734,20 @@ function aiHardAttackScore(attacker, ai, player, target) {
   const defLethal = (defender.keyword || '').includes('必殺');
 
   // 結果の予測（障壁・先制・必殺を反映）
+  // 必殺はダメージを与えたときだけ発動するので、障壁で無効化されれば倒せない
+  const atkShielded = (attacker.keyword || '').includes('障壁') && !attacker.shieldBroken;
   let defenderDies, attackerDies, damageDealt;
-  if (shielded && !atkLethal) {
+  if (shielded) {
     damageDealt = 0;
     defenderDies = false;
   } else {
     damageDealt = atkVal;
-    defenderDies = atkLethal || atkVal >= defHp;
+    defenderDies = atkVal > 0 && (atkLethal || atkVal >= defHp);
   }
   if (atkFirst && !defFirst && defenderDies) {
     attackerDies = false; // 先制で倒し切れば反撃なし
+  } else if (atkShielded) {
+    attackerDies = false; // 反撃ダメージも必殺も障壁で無効化される
   } else if (defLethal && defVal > 0) {
     attackerDies = true;
   } else {
@@ -784,11 +788,11 @@ function aiHardAttackScore(attacker, ai, player, target) {
     score -= atkValue * 0.95;
   } else {
     // 生き残っても反撃ダメージ分は割り引く（先制で無傷なら0）
-    const counter = (atkFirst && !defFirst && defenderDies) ? 0 : defVal;
+    const counter = ((atkFirst && !defFirst && defenderDies) || atkShielded) ? 0 : defVal;
     score -= Math.min(counter, atkHp) * 0.35;
   }
   if ((attacker.keyword || '').includes('ドレイン') && damageDealt > 0) {
-    score += Math.min(damageDealt, ai.maxHp - ai.hp) * 0.5;
+    score += Math.min(damageDealt, defHp, ai.maxHp - ai.hp) * 0.5; // 実ダメージ分のみ
   }
   if (boardOriented) score *= 1.1;
   return score;

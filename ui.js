@@ -213,7 +213,9 @@ function updateDragAttack(e) {
         defVal: displayAtk(def, G.enemy),
         defHp: displayHp(def, G.enemy),
         atkHp: displayHp(attacker, G.player),
-        lethal: attacker.keyword?.includes('必殺') || displayHp(def, G.enemy) <= atkVal,
+        // 障壁があるとダメージも必殺も無効化されるので倒せない
+        lethal: !(def.keyword?.includes('障壁') && !def.shieldBroken) &&
+          ((attacker.keyword?.includes('必殺') && atkVal > 0) || displayHp(def, G.enemy) <= atkVal),
       };
     }
     prev.textContent = dragAttackPreviewText(atkVal, info);
@@ -838,17 +840,13 @@ function renderAll() {
   if (G.isPlayerTurn && (G.phase === 'attack-select' || G.phase === 'hero-targeting' || G.phase === 'targeting')) {
     const hasGuard = G.enemy.field.some(c => c.type === 'ユニット' && c.keyword && c.keyword.includes('守護'));
     const attackerIsHidden = G.selectedCard?.source === 'field' && G.player.field[G.selectedCard?.idx]?.keyword?.includes('隠密');
-    const isHealSpell = G.targetingMode?.card && isDeclaredHealChoose(G.targetingMode.card);
-
     if (G.phase === 'attack-select') {
       if (!hasGuard || attackerIsHidden) ePortrait.classList.add('targetable');
     } else if (G.phase === 'hero-targeting') {
-      ePortrait.classList.add('targetable');
-      if ((G.player.sigil || selectedSigil).id === 'heal') pPortrait.classList.add('targetable');
-    } else if (G.phase === 'targeting' && isHealSpell) {
-      // Both portraits targetable for heal spells
-      pPortrait.classList.add('targetable');
-      ePortrait.classList.add('targetable');
+      // 焦熱は相手本体のみ、治癒は自分のみ（鼓舞・衰弱はユニットのみ）
+      const sigilId = (G.player.sigil || selectedSigil).id;
+      if (sigilId === 'burn') ePortrait.classList.add('targetable');
+      if (sigilId === 'heal') pPortrait.classList.add('targetable');
     } else if (G.phase === 'targeting') {
       const chooseEffect = G.targetingMode?.card ? getChooseEffect(G.targetingMode.card) : null;
       if (chooseEffect) {
@@ -866,7 +864,7 @@ function renderAll() {
 
   ePortrait.onclick = () => {
     if (G.phase === 'attack-select') onClickTarget({type:'face'});
-    else if (G.phase === 'hero-targeting') onClickTarget({type:'face'});
+    else if (G.phase === 'hero-targeting' && (G.player.sigil || selectedSigil).id === 'burn') onClickTarget({type:'face'});
     else if (G.phase === 'targeting') onClickTarget({type:'face', owner: 'enemy'});
   };
 
@@ -937,15 +935,25 @@ function renderField(elId, field, isPlayer) {
             cardEl.classList.add('targetable');
             cardEl.onclick = () => onClickTarget({type:'unit', card, isAlly: isPlayer});
           }
+        } else if (G.phase === 'hero-targeting') {
+          // シジル対象制限：焦熱・衰弱は敵ユニットのみ、治癒・鼓舞は自ユニットのみ
+          const sigilId = (G.player.sigil || selectedSigil).id;
+          const sideOk = (sigilId === 'burn' || sigilId === 'debuff') ? !isPlayer
+            : (sigilId === 'heal' || sigilId === 'buff') ? isPlayer
+            : false;
+          if (sideOk && card.type === 'ユニット') {
+            cardEl.classList.add('targetable');
+            cardEl.onclick = () => onClickTarget({type:'unit', card, isAlly: isPlayer});
+          }
         } else {
           if (!isPlayer && card.type === 'ユニット') {
-            if (eff.includes('敵ユニット一体') || eff.includes('ユニット一体') || eff.includes('ユニット一体または') || G.phase === 'hero-targeting') {
+            if (eff.includes('敵ユニット一体') || eff.includes('ユニット一体') || eff.includes('ユニット一体または')) {
               cardEl.classList.add('targetable');
               cardEl.onclick = () => onClickTarget({type:'unit', card, isAlly: false});
             }
           }
           if (isPlayer && card.type === 'ユニット') {
-            if (eff.includes('自ユニット一体') || G.phase === 'hero-targeting') {
+            if (eff.includes('自ユニット一体')) {
               cardEl.classList.add('targetable');
               cardEl.onclick = () => onClickTarget({type:'unit', card, isAlly: true});
             }
