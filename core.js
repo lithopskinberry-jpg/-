@@ -246,7 +246,7 @@ function makeDeck(cards) {
   return [...cards].map(c => ({...c, uid: Math.random()})).sort(() => Math.random() - 0.5);
 }
 
-function buildAIDeck() {
+function buildAIDeck(difficulty) {
   const deck = [];
   // canAddCardはplayerDeckを参照するため、ここではインライン判定
   const canAdd = (c) => {
@@ -261,7 +261,30 @@ function buildAIDeck() {
     }
     return true;
   };
-  const pool = [...ALL_CARDS].sort(() => Math.random() - 0.5);
+  // デッキの強さも難易度で段階を付ける（判断の差だけでは
+  // ふつうとやさしいの勝率差がほぼ出なかったため、AI同士の測定で確認）。
+  // つよい: カーブ・除去・守護・速攻を強く重み付け
+  // ふつう: 同じ重み付けを弱く
+  // やさしい: 従来どおり完全ランダム（反転重み付けは弱くなりすぎたため不採用）
+  const deckWeight = difficulty === 'hard' ? 1 : difficulty === 'normal' ? 0.25 : 0;
+  const aiCardDeckScore = (c) => {
+    let feature = 0;
+    if (c.type === 'ユニット') {
+      if (c.cost >= 2 && c.cost <= 5) feature += 3;
+      if (c.cost >= 8) feature -= 3;
+      if (c.keyword && c.keyword.includes('守護')) feature += 1.5;
+      if (c.keyword && c.keyword.includes('速攻')) feature += 1.5;
+      feature += (c.atk + c.hp) / Math.max(1, c.cost) * 0.8;
+    } else if (c.type === 'スペル') {
+      if (c.aiRole === 'boardClear') feature += 2.5;
+      if (c.effect && (c.effect.includes('破壊') || c.effect.includes('点ダメ'))) feature += 2;
+      if (c.aiRole === 'healSpell') feature -= 1;
+    }
+    if (c.aiRole === 'finisher') feature += 1.5;
+    return Math.random() * 4 + feature * deckWeight;
+  };
+  const pool = [...ALL_CARDS]
+    .map(c => ({c, s: aiCardDeckScore(c)})).sort((a, b) => b.s - a.s).map(x => x.c);
   for (const c of pool) {
     if (deck.length >= 30) break;
     if (canAdd(c)) {
@@ -272,7 +295,8 @@ function buildAIDeck() {
       }
     }
   }
-  return deck.slice(0, 30);
+  // 重み付け順に選ぶため、山札の順番は必ずシャッフルする
+  return deck.slice(0, 30).sort(() => Math.random() - 0.5);
 }
 
 function createBoardCard(card) {
@@ -337,7 +361,7 @@ function startGame() {
     enemy: {
       hp: 25, maxHp: 25,
       mana: 0, maxMana: 0,
-      deck: buildAIDeck(),
+      deck: buildAIDeck(aiDifficulty),
       hand: [],
       field: [],
       sigil: {...aiSigil},

@@ -1,12 +1,12 @@
 // ===== ai.js =====
-// AI思考ロジック（Easy / Normal）
+// AI思考ロジック（Easy=やさしい / Normal=ふつう / Hard=つよい）
 
 // ===== AI =====
 function aiTurn() {
   if (G.gameOver) return;
   document.getElementById('ai-thinking').style.display = 'block';
-  // Normal: update memory before acting
-  if (G.aiDifficulty === 'normal') {
+  // Normal/Hard: update memory before acting
+  if (G.aiDifficulty === 'normal' || G.aiDifficulty === 'hard') {
     G.aiMemory.prevPlayerField = G.player.field.map(c => c.id);
     G.aiMemory.prevPlayerHp = G.player.hp;
   }
@@ -15,7 +15,7 @@ function aiTurn() {
 
 function aiAct() {
   if (G.gameOver) { document.getElementById('ai-thinking').style.display = 'none'; return; }
-  if (G.aiDifficulty === 'normal') { aiActNormal(); return; }
+  if (G.aiDifficulty === 'normal' || G.aiDifficulty === 'hard') { aiActNormal(G.aiDifficulty); return; }
   const ai = G.enemy;
   const player = G.player;
 
@@ -74,7 +74,13 @@ function aiAct() {
         const weakest = player.field.filter(u => u.type === 'ユニット').sort((a,b) => a.currentHp - b.currentHp)[0];
         target = weakest ? {type: 'unit', card: weakest} : null;
       }
+      const handBeforeEasy = ai.hand.length;
       executePlayCard(ai, i, target);
+      // 使用が成立せず手札に戻ったカードは今ターン再選択しない（無限ループ防止）
+      if (ai.hand.length === handBeforeEasy) {
+        G.aiSkipCards = G.aiSkipCards || new Set();
+        G.aiSkipCards.add(i);
+      }
       if (!G.gameOver) setTimeout(aiAct, 400);
       return;
     }
@@ -168,7 +174,7 @@ function getDeclaredAITarget(card, ai, player, difficulty) {
   const effects = getCardEffects(card, 'play');
   if (effects.length === 0) return undefined;
   const effect = effects[0];
-  const policy = effect.ai && effect.ai[difficulty];
+  const policy = effect.ai && (effect.ai[difficulty] || effect.ai.normal);
   const enemyUnits = player.field.filter(c => c.type === 'ユニット');
   const allyUnits = ai.field.filter(c => c.type === 'ユニット');
   const byHighestAtk = [...enemyUnits].sort((a, b) => b.currentAtk - a.currentAtk)[0];
@@ -254,7 +260,7 @@ function getDeclaredBattlecryTarget(card, ai, player, difficulty) {
   const effect = effects[0];
   if (!effect.target || effect.target.select !== 'choose') return null;
   const enemyUnits = player.field.filter(c => c.type === 'ユニット');
-  const policy = effect.ai && effect.ai[difficulty];
+  const policy = effect.ai && (effect.ai[difficulty] || effect.ai.normal);
   if (policy === 'multiHighestAtk') {
     // 複数対象（c82）：ATK高い順に count 体。1体なら単体、0体なら対象なし
     const sorted = [...enemyUnits].sort((a, b) => b.currentAtk - a.currentAtk);
@@ -388,13 +394,14 @@ function aiCardValue(card, ai, player) {
 // Normal AI のカード選択：価値順にプレイ
 function aiNormalPickCard(ai, player) {
   const fieldFull = ai.field.length >= 5;
+  const skipSetA = G.aiSkipCards || new Set();
   const playerHasArakne = player.field.some(c => c.aiRole === 'trap' && c.effect !== '【無効化済み】');
 
   // Normal AI アラクネ対応：除去札を最優先で探す
   if (playerHasArakne) {
     const removalCards = ai.hand
       .map((c, i) => ({c, i}))
-      .filter(({c}) => effectiveCost(c) <= ai.mana)
+      .filter(({c, i}) => !skipSetA.has(i) && effectiveCost(c) <= ai.mana)
       .filter(({c}) => {
         // アラクネを直接除去できるカード（宣言 aiRemoval：c47/c78/c80）
         if (getCardEffects(c).some(e => e.aiRemoval)) return true;
@@ -410,7 +417,7 @@ function aiNormalPickCard(ai, player) {
     // 除去札なし：HP3以上のユニットのみ出す（HP2以下はスキップ）
     const playable = ai.hand
       .map((c, i) => ({c, i, val: aiCardValue(c, ai, player)}))
-      .filter(({c}) => effectiveCost(c) <= ai.mana && !(fieldFull && (c.type === 'ユニット' || c.type === '陣地')))
+      .filter(({c, i}) => !skipSetA.has(i) && effectiveCost(c) <= ai.mana && !(fieldFull && (c.type === 'ユニット' || c.type === '陣地')))
       .filter(({c}) => !(c.type === 'ユニット' && c.hp <= 2))
       .sort((a, b) => b.val - a.val);
     return playable[0] || null;
@@ -462,29 +469,33 @@ function aiNormalAttack(attacker, ai, player) {
   return { type:'face' };
 }
 
-function aiActNormal() {
+function aiActNormal(difficulty) {
+  difficulty = difficulty || 'normal';
+  const isHard = difficulty === 'hard';
   if (G.gameOver) { document.getElementById('ai-thinking').style.display = 'none'; return; }
   const ai = G.enemy;
   const player = G.player;
 
   // --- カードプレイ ---
-  const pick = aiNormalPickCard(ai, player);
+  // Hard: 本体リーサルが確定しているなら、カードやシジルで盤面を変えず攻撃に直行する
+  const hardLethal = isHard && aiHardHasFaceLethal(ai, player);
+  const pick = hardLethal ? null : (isHard ? aiHardPickCard(ai, player) : aiNormalPickCard(ai, player));
   if (pick) {
     const { c, i } = pick;
     // アラクネ除去優先フラグがあればそのターゲットをそのまま使う
     let target = pick._arakneTarget || null;
     if (!target) {
       if (c.type === 'スペル') {
-        target = getAINormalSpellTarget(c, ai, player);
+        target = isHard ? getAIHardSpellTarget(c, ai, player) : getAINormalSpellTarget(c, ai, player);
         if (target === null) {
           // 対象なし：このカードはパス（手札に残す）して再度プレイ選定へ
           G.aiSkipCards = G.aiSkipCards || new Set();
           G.aiSkipCards.add(i);
-          if (!G.gameOver) setTimeout(aiActNormal, 200);
+          if (!G.gameOver) setTimeout(() => aiActNormal(difficulty), 200);
           return;
         }
       } else if (hasDeclaredEffects(c, 'battlecry')) {
-        target = getDeclaredBattlecryTarget(c, ai, player, 'normal');
+        target = getDeclaredBattlecryTarget(c, ai, player, difficulty);
       } else if (c.type === 'ユニット' && c.trigger === '登場時' && c.effect.includes('相手')) {
         target = { type:'face' };
       } else if (c.type === 'ユニット' && c.trigger === '登場時' && c.effect.includes('敵ユニット一体')) {
@@ -492,8 +503,14 @@ function aiActNormal() {
         target = t ? { type:'unit', card:t } : null;
       }
     }
+    const handBefore = ai.hand.length;
     executePlayCard(ai, i, target);
-    if (!G.gameOver) setTimeout(aiActNormal, 400);
+    // 使用が成立せず手札に戻ったカードは今ターン再選択しない（無限ループ防止）
+    if (ai.hand.length === handBefore) {
+      G.aiSkipCards = G.aiSkipCards || new Set();
+      G.aiSkipCards.add(i);
+    }
+    if (!G.gameOver) setTimeout(() => aiActNormal(difficulty), 400);
     return;
   }
 
@@ -502,7 +519,13 @@ function aiActNormal() {
     const hp = ai.sigil;
     let target = null;
     const hasHealBuff = ai.field.some(c => c.aiRole === 'healSynergy');
-    switch(hp.id) {
+    // Hard: シジルの使いどころを盤面で判断する（skipなら攻撃フェーズへ）
+    const hardSigil = isHard ? aiHardSigilTarget(ai, player) : null;
+    if (hardSigil && hardSigil.skip) {
+      // シジルを使わず攻撃へ（下の攻撃フェーズにフォールスルー）
+    } else if (hardSigil) {
+      target = hardSigil.target;
+    } else switch(hp.id) {
       case 'burn': {
         // 相手HP10以下ならフェイス、さもなくば最も脅威なユニット
         const t = player.field.filter(c => c.type === 'ユニット').sort((a,b) => b.currentAtk - a.currentAtk)[0];
@@ -532,6 +555,7 @@ function aiActNormal() {
         break;
       }
     }
+    if (!(hardSigil && hardSigil.skip)) {
     const sigilSnap = captureSigilSnapshot(ai, player, target);
     ai.mana -= Math.max(0, 2 - (ai.sigilDiscount || 0)); // c100割引（仕様決定）
     ai.sigilUseCount++;
@@ -554,8 +578,9 @@ function aiActNormal() {
     checkHp(player);
     renderSigilResult(sigilSnap); // シジル結果をその場で再描画＋数字／フラッシュ
     if (G.gameOver) { document.getElementById('ai-thinking').style.display = 'none'; return; }
-    setTimeout(aiActNormal, 600);
+    setTimeout(() => aiActNormal(difficulty), 600);
     return;
+    }
   }
 
   // --- ユニット攻撃 ---
@@ -563,14 +588,22 @@ function aiActNormal() {
     c.type === 'ユニット' && !c.sleeping && !c.hasAttacked
   );
   if (attackers.length > 0) {
-    const attacker = attackers[0];
-    const target = aiNormalAttack(attacker, ai, player);
+    // Hard: 全攻撃者×全対象を評価して最良の組み合わせを選ぶ（悪手しかなければ攻撃しない）
+    const hardChoice = isHard ? aiHardChooseAttack(ai, player) : null;
+    if (isHard && !hardChoice) {
+      document.getElementById('ai-thinking').style.display = 'none';
+      renderAll();
+      setTimeout(() => { if (!G.gameOver) aiEndTurn(); }, 500);
+      return;
+    }
+    const attacker = hardChoice ? hardChoice.attacker : attackers[0];
+    const target = hardChoice ? hardChoice.target : aiNormalAttack(attacker, ai, player);
     animAttack(attacker, false).then(() => {
       // 攻撃1回ごとに結果確定＋再描画＋ダメージ数字（animation-1）
       return resolveAttackWithRender(ai, attacker, player, target);
     }).then(() => {
       if (G.gameOver) { document.getElementById('ai-thinking').style.display = 'none'; return; }
-      setTimeout(aiActNormal, 250);
+      setTimeout(() => aiActNormal(difficulty), 250);
     });
     return;
   }
@@ -584,4 +617,328 @@ function aiActNormal() {
 function getAINormalSpellTarget(card, ai, player) {
   const declared = getDeclaredAITarget(card, ai, player, 'normal');
   return declared !== undefined ? declared : {type: 'face'};
+}
+
+// ===== HARD AI（つよい） =====
+// Normalの価値評価を土台に、盤面評価・リーサル判定・除去の温存・
+// トレードの損得計算・シジルの使いどころを追加する。
+// 性格はシジルで小さく色付けする（焦熱=攻め寄り、治癒/鼓舞=盤面寄り）。
+
+// ユニット1体の盤面価値（トレード・除去対象の評価に使う）
+function aiUnitValue(unit, ownerPl) {
+  if (!unit || unit.type !== 'ユニット') return 0;
+  const aura = ownerPl ? getAuraBonus(ownerPl) : {atk: 0, hp: 0};
+  const atk = Math.max(0, unit.currentAtk + aura.atk);
+  const hp = Math.max(0, unit.currentHp + aura.hp);
+  let val = atk * 1.2 + hp;
+  const kw = unit.keyword || '';
+  if (kw.includes('守護')) val += 1.5;
+  if (kw.includes('速攻')) val += 0.8;
+  if (kw.includes('ドレイン')) val += 1.0;
+  if (kw.includes('先制')) val += 0.8;
+  if (kw.includes('必殺')) val += 2.0;
+  if (kw.includes('障壁') && !unit.shieldBroken) val += 1.2;
+  if (kw.includes('隠密')) val += 0.8;
+  if (kw.includes('貫通')) val += 0.8;
+  if (unit.aiRole === 'healSynergy') val += 2.5;
+  if (unit.aiRole === 'spellSynergy') val += 2.0;
+  if (unit.aiRole === 'trap') val += 2.0;
+  return val;
+}
+
+// 盤面全体の評価（AI視点、正なら有利）
+function aiBoardScore(ai, player) {
+  const mine = ai.field.filter(c => c.type === 'ユニット')
+    .reduce((s, u) => s + aiUnitValue(u, ai), 0);
+  const theirs = player.field.filter(c => c.type === 'ユニット')
+    .reduce((s, u) => s + aiUnitValue(u, player), 0);
+  return (mine - theirs) + (ai.hp - player.hp) * 0.6
+    + (ai.hand.length - player.hand.length) * 0.4;
+}
+
+// 攻撃可能な自ユニットが本体へ通せる合計ダメージ（守護・隠密を考慮）
+function aiHardFaceDamage(ai, player) {
+  const hasGuard = player.field.some(c => c.type === 'ユニット' && c.keyword?.includes('守護'));
+  const aura = getAuraBonus(ai);
+  return ai.field
+    .filter(c => c.type === 'ユニット' && !c.sleeping && !c.hasAttacked)
+    .filter(c => !hasGuard || (c.keyword || '').includes('隠密'))
+    .reduce((s, u) => s + Math.max(0, u.currentAtk + aura.atk), 0);
+}
+
+// 本体リーサルが確定しているか（攻撃＋焦熱シジル込み）
+function aiHardHasFaceLethal(ai, player) {
+  let dmg = aiHardFaceDamage(ai, player);
+  if (dmg <= 0) return false;
+  const sigilCost = Math.max(0, 2 - (ai.sigilDiscount || 0));
+  if (ai.sigil && ai.sigil.id === 'burn'
+      && ai.sigilUseCount < ai.sigilMaxUse && ai.mana >= sigilCost) {
+    dmg += 1;
+  }
+  return dmg >= player.hp;
+}
+
+// 攻撃1回の損得評価（1手先の結果を見る）
+function aiHardAttackScore(attacker, ai, player, target) {
+  const atkAura = getAuraBonus(ai);
+  const atkVal = Math.max(0, attacker.currentAtk + atkAura.atk);
+  const atkHp = attacker.currentHp + atkAura.hp;
+  const aggressive = ai.sigil && ai.sigil.id === 'burn';
+  const boardOriented = ai.sigil && (ai.sigil.id === 'heal' || ai.sigil.id === 'buff');
+
+  if (target.type === 'face') {
+    if (atkVal >= player.hp) return 1000; // リーサル
+    // 本体圧力：相手HPが低いほど価値が上がる
+    const pressure = player.hp <= 10 ? 1.6 : player.hp <= 15 ? 1.25 : 1.0;
+    let score = atkVal * pressure;
+    if (aggressive) score *= 1.15;
+    if (boardOriented) score *= 0.9;
+    // ドレインで回復できるなら追加価値
+    if ((attacker.keyword || '').includes('ドレイン')) score += Math.min(atkVal, ai.maxHp - ai.hp) * 0.5;
+    return score;
+  }
+
+  const defender = target.card;
+  const defAura = getAuraBonus(player);
+  const defVal = Math.max(0, defender.currentAtk + defAura.atk);
+  const defHp = defender.currentHp + defAura.hp;
+  const defValue = aiUnitValue(defender, player);
+  const atkValue = aiUnitValue(attacker, ai);
+  const shielded = (defender.keyword || '').includes('障壁') && !defender.shieldBroken;
+  const atkFirst = (attacker.keyword || '').includes('先制');
+  const defFirst = (defender.keyword || '').includes('先制');
+  const atkLethal = (attacker.keyword || '').includes('必殺');
+  const defLethal = (defender.keyword || '').includes('必殺');
+
+  // 結果の予測（障壁・先制・必殺を反映）
+  let defenderDies, attackerDies, damageDealt;
+  if (shielded && !atkLethal) {
+    damageDealt = 0;
+    defenderDies = false;
+  } else {
+    damageDealt = atkVal;
+    defenderDies = atkLethal || atkVal >= defHp;
+  }
+  if (atkFirst && !defFirst && defenderDies) {
+    attackerDies = false; // 先制で倒し切れば反撃なし
+  } else if (defLethal && defVal > 0) {
+    attackerDies = true;
+  } else {
+    attackerDies = defVal >= atkHp;
+  }
+
+  let score = 0;
+  if (defenderDies) {
+    score += defValue * 1.1;
+    // オーバーキル分は割り引く（大きな攻撃者は守護処理に使わず温存する）
+    score -= Math.max(0, damageDealt - defHp) * 0.15;
+    // 守護を除去すると本体への道が開く
+    if ((defender.keyword || '').includes('守護')) score += 2.0;
+    // 貫通の超過ダメージ
+    if (hasPenetrate(attacker, ai) && damageDealt > defHp) {
+      score += (damageDealt - defHp) * 1.2;
+    }
+  } else if (shielded) {
+    score += 0.8; // 障壁を剥がす価値
+  } else {
+    score += damageDealt * 0.45; // 倒し切れないダメージは割り引く
+    if ((defender.keyword || '').includes('守護')) score -= 1.0; // 守護に当たって残すのは損
+  }
+  if (attackerDies) {
+    score -= atkValue * 0.95;
+  } else {
+    // 生き残っても反撃ダメージ分は割り引く（先制で無傷なら0）
+    const counter = (atkFirst && !defFirst && defenderDies) ? 0 : defVal;
+    score -= Math.min(counter, atkHp) * 0.35;
+  }
+  if ((attacker.keyword || '').includes('ドレイン') && damageDealt > 0) {
+    score += Math.min(damageDealt, ai.maxHp - ai.hp) * 0.5;
+  }
+  if (boardOriented) score *= 1.1;
+  return score;
+}
+
+// 全攻撃者×全対象から最良の組み合わせを選ぶ。悪手しかなければ null（攻撃しない）
+function aiHardChooseAttack(ai, player) {
+  const attackers = ai.field.filter(c =>
+    c.type === 'ユニット' && !c.sleeping && !c.hasAttacked && (c.currentAtk + getAuraBonus(ai).atk) > 0);
+  if (attackers.length === 0) return null;
+  const guards = player.field.filter(c => c.type === 'ユニット' && c.keyword?.includes('守護'));
+  const enemies = player.field.filter(c => c.type === 'ユニット');
+
+  let best = null;
+  for (const attacker of attackers) {
+    const hidden = (attacker.keyword || '').includes('隠密');
+    const targets = (guards.length > 0 && !hidden)
+      ? guards.map(card => ({type: 'unit', card}))
+      : [...enemies.map(card => ({type: 'unit', card})), {type: 'face'}];
+    for (const target of targets) {
+      const score = aiHardAttackScore(attacker, ai, player, target);
+      if (!best || score > best.score) best = {attacker, target, score};
+    }
+  }
+  // 守護に一方的に損する攻撃しかないなら、ユニットを温存して攻撃しない
+  if (best && best.score < -1.5) return null;
+  return best;
+}
+
+// Hard のカード選択：Normalの価値評価に状況補正を足す
+function aiHardPickCard(ai, player) {
+  // アラクネ対応はNormalの判断が十分賢いので流用する
+  const playerHasArakne = player.field.some(c => c.aiRole === 'trap' && c.effect !== '【無効化済み】');
+  if (playerHasArakne) return aiNormalPickCard(ai, player);
+
+  const fieldFull = ai.field.length >= 5;
+  const skipSet = G.aiSkipCards || new Set();
+  // 相手の盤面打点が自分のHPに迫っているか（守りの優先度）
+  const incoming = player.field.filter(c => c.type === 'ユニット' && !c.sleeping)
+    .reduce((s, u) => s + Math.max(0, u.currentAtk + getAuraBonus(player).atk), 0);
+  const inDanger = incoming >= ai.hp - 2;
+  const myUnitCount = ai.field.filter(c => c.type === 'ユニット').length;
+
+  const playable = ai.hand
+    .map((c, i) => ({c, i, val: aiCardValue(c, ai, player)}))
+    .filter(({c, i}) => !skipSet.has(i) && effectiveCost(c) <= ai.mana
+      && !(fieldFull && (c.type === 'ユニット' || c.type === '陣地')))
+    .map(p => {
+      const c = p.c;
+      // マナを使い切るプレイを少し優先（テンポ）
+      if (effectiveCost(c) === ai.mana) p.val += 0.8;
+      // 危険なときは守護・回復・全体除去を優先
+      if (inDanger) {
+        if (c.keyword?.includes('守護')) p.val += 3;
+        if (c.aiRole === 'boardClear' || c.aiRole === 'emergencyHeal' || c.aiRole === 'healSpell') p.val += 3;
+      }
+      // 盤面が十分育っているときはユニットを抱えて全体除去に備える
+      if (c.type === 'ユニット' && myUnitCount >= 4) p.val -= 2;
+      // 相手HPが低いときは速攻・本体ダメージで詰める
+      if (player.hp <= 8 && c.keyword?.includes('速攻')) p.val += 2;
+      return p;
+    })
+    .sort((a, b) => b.val - a.val);
+  return playable[0] || null;
+}
+
+// Hard のスペル対象：Normalポリシーを土台に、除去の温存と対象の質を調整する
+function getAIHardSpellTarget(card, ai, player) {
+  const base = getDeclaredAITarget(card, ai, player, 'hard');
+  if (base === undefined) return {type: 'face'};
+  if (base === null) return null;
+
+  const effect = getCardEffects(card, 'play')[0] || {};
+  const enemyUnits = player.field.filter(c => c.type === 'ユニット');
+  const cost = effectiveCost(card);
+
+  // 単体ダメージ：倒せる中で最も価値の高い敵を狙う。倒せず弱い敵しかいない高コスト除去は温存
+  if (effect.kind === 'damage' && effect.target && effect.target.select === 'choose'
+      && effect.target.zone === 'unit') {
+    const killable = enemyUnits
+      .filter(u => !(u.keyword?.includes('障壁') && !u.shieldBroken))
+      .filter(u => u.currentHp + getAuraBonus(player).hp <= (effect.amount || 0))
+      .sort((a, b) => aiUnitValue(b, player) - aiUnitValue(a, player))[0];
+    if (killable) return {type: 'unit', card: killable};
+    const best = [...enemyUnits].sort((a, b) => aiUnitValue(b, player) - aiUnitValue(a, player))[0];
+    if (!best) return null;
+    // 倒し切れず、相手の価値も低いなら温存（守護を削る場合と安いスペルは使う）
+    const bestIsGuard = (best.keyword || '').includes('守護');
+    if (cost >= 4 && aiUnitValue(best, player) < 5 && !bestIsGuard) return null;
+    return {type: 'unit', card: best};
+  }
+
+  // 確定除去系：価値の低い敵に高コスト除去を切らない
+  if (['destroy', 'destroyTransform', 'damageThenDestroy', 'steal'].includes(effect.kind)
+      && base.type === 'unit' && base.card && base.card.type === 'ユニット') {
+    if (cost >= 5 && aiUnitValue(base.card, player) < 4.5
+        && !(base.card.keyword || '').includes('守護')) return null;
+    return base;
+  }
+
+  // 全体ダメージ：小さな敵1体だけに高コスト全体を切らない
+  if (effect.kind === 'damage' && effect.target && effect.target.select === 'all') {
+    const killedValue = enemyUnits
+      .filter(u => u.currentHp + getAuraBonus(player).hp <= (effect.amount || 0))
+      .reduce((s, u) => s + aiUnitValue(u, player), 0);
+    if (cost >= 5 && killedValue < 4 && enemyUnits.length <= 2) return null;
+    return base;
+  }
+
+  // 回復：満タン近くでシナジーもなければ温存。対象は傷んだ価値の高い味方優先
+  if (effect.kind === 'heal' && card.aiRole === 'healSpell') {
+    const hasSynergy = ai.field.some(c => c.aiRole === 'healSynergy');
+    const damagedAlly = ai.field.filter(c => c.type === 'ユニット' && c.currentHp < c.hp)
+      .sort((a, b) => aiUnitValue(b, ai) - aiUnitValue(a, ai))[0];
+    if (!hasSynergy && ai.hp >= ai.maxHp - 2 && !damagedAlly) return null;
+    if (damagedAlly && !hasSynergy && ai.hp > 12) {
+      return {type: 'unit', card: damagedAlly, isAlly: true};
+    }
+    return base;
+  }
+
+  // 単体バフ：このターン攻撃できるユニットに付けて打点を活かす
+  if (effect.kind === 'buff' && effect.target && effect.target.select === 'choose') {
+    const ready = ai.field.filter(c => c.type === 'ユニット' && !c.sleeping && !c.hasAttacked)
+      .sort((a, b) => b.currentAtk - a.currentAtk)[0];
+    if (ready) return {type: 'unit', card: ready, isAlly: true};
+    return base;
+  }
+
+  // デバフ・睡眠：攻撃力の低い敵に切らない
+  if ((effect.kind === 'debuff' || effect.kind === 'sleep')
+      && base.type === 'unit' && base.card && base.card.currentAtk <= 1 && cost >= 3) {
+    return null;
+  }
+
+  return base;
+}
+
+// Hard のシジル判断：{target} か {skip:true}
+function aiHardSigilTarget(ai, player) {
+  const id = ai.sigil && ai.sigil.id;
+  const enemyUnits = player.field.filter(c => c.type === 'ユニット');
+  const allyUnits = ai.field.filter(c => c.type === 'ユニット');
+  switch (id) {
+    case 'burn': {
+      // リーサルに届くなら本体
+      if (aiHardFaceDamage(ai, player) + 1 >= player.hp) return {target: {type: 'face'}};
+      // 1点で倒せる価値の高い敵（守護優先）を処理する
+      const killable = enemyUnits
+        .filter(u => u.currentHp + getAuraBonus(player).hp <= 1
+          && !(u.keyword?.includes('障壁') && !u.shieldBroken))
+        .sort((a, b) => aiUnitValue(b, player) - aiUnitValue(a, player))[0];
+      if (killable && aiUnitValue(killable, player) >= 2.5) {
+        return {target: {type: 'unit', card: killable}};
+      }
+      // 守護のHPを削ってトレードを有利にする場合のみユニットへ、それ以外は本体圧力
+      return {target: {type: 'face'}};
+    }
+    case 'mid':
+      // 盤面が満員なら無駄撃ちしない
+      return ai.field.length >= 5 ? {skip: true} : {target: null};
+    case 'draw':
+      return {target: null};
+    case 'heal': {
+      const synergy = ai.field.find(c => c.aiRole === 'healSynergy');
+      if (synergy) return {target: {type: 'unit', card: synergy, isAlly: true}};
+      const damaged = allyUnits.filter(c => c.currentHp < c.hp)
+        .sort((a, b) => aiUnitValue(b, ai) - aiUnitValue(a, ai))[0];
+      if (damaged && ai.hp > 10) return {target: {type: 'unit', card: damaged, isAlly: true}};
+      if (ai.hp >= ai.maxHp) return {skip: true};
+      return {target: {type: 'ally'}};
+    }
+    case 'buff': {
+      if (allyUnits.length === 0) return {skip: true};
+      // 攻撃前のバフで倒せる相手が増える／リーサルに届くユニットを優先
+      const ready = allyUnits.filter(c => !c.sleeping && !c.hasAttacked);
+      const pool = ready.length > 0 ? ready : allyUnits;
+      const best = [...pool].sort((a, b) => aiUnitValue(b, ai) - aiUnitValue(a, ai))[0];
+      return {target: {type: 'unit', card: best, isAlly: true}};
+    }
+    case 'debuff': {
+      const best = [...enemyUnits].sort((a, b) => b.currentAtk - a.currentAtk)[0];
+      if (!best || best.currentAtk <= 0) return {skip: true};
+      return {target: {type: 'unit', card: best}};
+    }
+    default:
+      return {target: null};
+  }
 }
