@@ -776,6 +776,20 @@
     background: rgba(10,25,47,0.92); border: 1px solid #7fd4ff; border-radius: 999px; padding: 4px 12px;
     color: #dff3ff; font-size: 0.75rem; font-weight: 700; white-space: nowrap; box-shadow: 0 2px 10px rgba(80,180,255,0.5); }
 
+  /* 手札ドラッグで召喚・使用 */
+  .game-card.in-hand.drag-playable { touch-action: pan-x; -webkit-user-select: none; user-select: none; }
+  .game-card.in-hand.drag-playable img { -webkit-user-drag: none; pointer-events: none; }
+  .game-card.drag-play-source { opacity: 0.25; border-style: dashed; }
+  .game-card.drag-play-ghost { position: fixed; z-index: 460; pointer-events: none; margin: 0;
+    transform: scale(1.06) rotate(-2deg); transition: none;
+    box-shadow: 0 10px 28px rgba(0,0,0,0.65); }
+  .game-card.drag-play-ghost.ready { border-color: #7fd4ff; box-shadow: 0 0 20px rgba(80,180,255,0.95); }
+  #drag-play-label { position: fixed; transform: translate(-50%, -160%); pointer-events: none; z-index: 461; display: none;
+    background: rgba(10,25,47,0.92); border: 1px solid #7fd4ff; border-radius: 999px; padding: 4px 12px;
+    color: #dff3ff; font-size: 0.75rem; font-weight: 700; white-space: nowrap; box-shadow: 0 2px 10px rgba(80,180,255,0.5); }
+  .field-area.drag-drop-zone { outline: 1px dashed rgba(127,212,255,0.55); outline-offset: -3px; }
+  .field-area.drag-drop-ready { background: rgba(80,180,255,0.16); border-color: #7fd4ff; }
+
   .game-card.in-hand { height: 96px; min-height: unset; }
   .game-card.in-hand:hover  { transform: translateY(-10px); }
   .game-card.in-hand.playable  { border-color: var(--green); }
@@ -1336,7 +1350,7 @@
         <div class="mode-desc">ルームを作成して友人と対戦しよう。</div>
       </div>
     </button>
-    <div style="text-align:center;font-size:0.7rem;color:rgba(0,0,0,0.45);">Ver. 2026.12.12f</div>
+    <div style="text-align:center;font-size:0.7rem;color:rgba(0,0,0,0.45);">Ver. 2026.12.12g</div>
   </div>
 </div>
 
