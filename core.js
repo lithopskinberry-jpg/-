@@ -1732,9 +1732,12 @@ function executePlayCard(pl, handIdx, target) {
     }
 
     addLog(`${actorLabel(pl)}が「${card.name}」を使用`, 'important');
+    // 相手（AI／オンラインGuest）のスペルは、何を使ったか分かるよう
+    // カットインを長めに出す。自分のスペルは従来どおり短く
+    const isOppSpell = !isPlayer || !!G._applyingGuestAction;
     // スペルのダメージ・回復数字用に、解決前のHPと座標を捕捉する
     const spellSnap = G._applyingGuestAction ? null : captureSpellSnapshot(card);
-    if (!G._applyingGuestAction) animSpellCutin(card);
+    animSpellCutin(card, isOppSpell ? 1500 : 700);
     applySpell(pl, card, target, isPlayer);
 
     // 自スペル使用時リスナーを発火（ホムンクルス等）
@@ -1743,8 +1746,8 @@ function executePlayCard(pl, handIdx, target) {
     // 相手スペル・陣地使用時リスナーを発火（オートマタ等）
     [...oppPl.oppSpellListeners].forEach(l => l.fn(pl));
 
-    // 差分は今確定させ、表示はカットイン（0.7秒）が引く頃に遅らせる
-    if (spellSnap) showSpellNumberPopups(spellSnap);
+    // 差分は今確定させ、表示はカットインが引く頃に遅らせる
+    if (spellSnap) showSpellNumberPopups(spellSnap, isOppSpell ? 1350 : 650);
   }
 
   G.targetingMode = null;
@@ -2096,7 +2099,7 @@ function captureSpellSnapshot(card) {
   return { showDamage, showHeal, units, faces };
 }
 
-function showSpellNumberPopups(snap) {
+function showSpellNumberPopups(snap, delayMs) {
   if (!snap) return;
   // 差分は解決直後の今確定させる（表示を遅らせても後の行動と混ざらない）
   const popups = [];
@@ -2117,7 +2120,7 @@ function showSpellNumberPopups(snap) {
     }
   });
   if (popups.length === 0) return;
-  // カットイン（0.7秒）が引く頃に表示して競合を避ける
+  // カットインが引く頃に表示して競合を避ける
   setTimeout(() => {
     popups.forEach(p => {
       showNumberPopup(p.rect, p.text, p.kind);
@@ -2128,11 +2131,12 @@ function showSpellNumberPopups(snap) {
         animFaceDamage(p.facePl === G.player);
       }
     });
-  }, 650);
+  }, delayMs === undefined ? 650 : delayMs);
 }
 
-// スペルカットイン
-function animSpellCutin(card) {
+// スペルカットイン（durationMs省略時は従来の700ms）
+function animSpellCutin(card, durationMs) {
+  const duration = durationMs === undefined ? 700 : durationMs;
   return new Promise(resolve => {
     const el = document.getElementById('spell-cutin');
     document.getElementById('spell-cutin-name').textContent = card.name;
@@ -2150,8 +2154,9 @@ function animSpellCutin(card) {
 
     el.classList.remove('active');
     void el.offsetWidth;
+    el.style.animationDuration = duration + 'ms';
     el.classList.add('active');
-    setTimeout(() => { el.classList.remove('active'); resolve(); }, 700);
+    setTimeout(() => { el.classList.remove('active'); resolve(); }, duration);
   });
 }
 
@@ -2355,7 +2360,7 @@ function showSearchModal(effect, sourceName) {
     modal.innerHTML = `
       <div style="background:#1a1a2e;border:2px solid #a855f7;border-radius:12px;padding:1rem 0.7rem;max-width:560px;width:94%;max-height:88vh;overflow-y:auto;text-align:center;">
         <div id="search-modal-title" style="font-size:1.1rem;color:#e2b4ff;margin-bottom:0.8rem;font-weight:bold;"></div>
-        <div id="search-list" style="display:flex;flex-wrap:wrap;gap:0.55rem;justify-content:center;align-items:flex-start;margin-bottom:0.5rem;"></div>
+        <div id="search-list" style="display:flex;flex-wrap:nowrap;overflow-x:auto;gap:0.55rem;justify-content:safe center;align-items:flex-start;margin-bottom:0.5rem;padding:2px 2px 8px;"></div>
       </div>`;
     document.body.appendChild(modal);
   }

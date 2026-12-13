@@ -2,6 +2,12 @@
 // AI思考ロジック（Easy=やさしい / Normal=ふつう / Hard=つよい）
 
 // ===== AI =====
+// カードプレイ後の次の行動までの間隔。スペルはカットイン（1500ms）を
+// 見せ切ってから次へ進む（何を使ったか分かるように）
+function aiPlayDelay(card) {
+  return card.type === 'スペル' ? 1700 : 400;
+}
+
 function aiTurn() {
   if (G.gameOver) return;
   document.getElementById('ai-thinking').style.display = 'block';
@@ -81,7 +87,7 @@ function aiAct() {
         G.aiSkipCards = G.aiSkipCards || new Set();
         G.aiSkipCards.add(i);
       }
-      if (!G.gameOver) setTimeout(aiAct, 400);
+      if (!G.gameOver) setTimeout(aiAct, aiPlayDelay(c));
       return;
     }
     // 使えるカードが全て条件未達スペルの場合はフォールスルーしてシジル・攻撃フェーズへ
@@ -580,7 +586,7 @@ function aiActNormal(difficulty) {
       G.aiSkipCards = G.aiSkipCards || new Set();
       G.aiSkipCards.add(i);
     }
-    if (!G.gameOver) setTimeout(() => aiActNormal(difficulty), 400);
+    if (!G.gameOver) setTimeout(() => aiActNormal(difficulty), aiPlayDelay(c));
     return;
   }
 
