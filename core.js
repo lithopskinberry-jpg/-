@@ -932,7 +932,7 @@ function resolveSearchPick(pl, effect, picked) {
   const f = effect.filter || {};
   const range = f.maxCost !== undefined ? `コスト${f.maxCost}以下の`
     : f.minCost !== undefined ? `コスト${f.minCost}以上の` : '';
-  addLog(`${pl === G.player ? 'あなた' : 'AI'}：デッキから${range}ユニット1枚を手札に加えた`, 'important');
+  addLog(`${actorLabel(pl)}：デッキから${range}ユニット1枚を手札に加えた`, 'important');
   return true;
 }
 
@@ -1177,7 +1177,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
         for (let i = 0; i < n; i++) {
           const idx = Math.floor(Math.random() * opp.hand.length);
           const discarded = opp.hand.splice(idx, 1)[0];
-          addLog(`${source.name}登場時：「${opp === G.player ? 'あなた' : 'AI'}」の手札「${discarded.name}」を破棄`, 'damage');
+          addLog(`${source.name}登場時：「${actorLabel(opp)}」の手札「${discarded.name}」を破棄`, 'damage');
         }
         if (n === 0) addLog(`${source.name}登場時：相手の手札がなかった`, 'damage');
         break;
@@ -1191,7 +1191,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
       case 'maxMana':
         if (pl.maxMana < 10) {
           pl.maxMana += effect.amount || 1;
-          addLog(`${pl === G.player ? 'あなた' : 'AI'}：オドの還元：最大マナが${pl.maxMana}になった`, 'heal');
+          addLog(`${actorLabel(pl)}：オドの還元：最大マナが${pl.maxMana}になった`, 'heal');
         } else {
           addLog('オドの還元：最大マナはすでに10です', null);
         }
@@ -1317,7 +1317,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
               sleeping: true, hasAttacked: false // 仕様決定：他のトークンと同じく召喚酔いあり
             };
             targetOwner.field.push(chimera);
-            addLog(`${targetOwner === G.player ? 'あなた' : 'AI'}の場に${x}/${x}キメラ召喚`, 'important');
+            addLog(`${actorLabel(targetOwner)}の場に${x}/${x}キメラ召喚`, 'important');
           }
           renderAll();
         }
@@ -1493,9 +1493,9 @@ function applyDeclaredEffect(pl, source, effect, target) {
     addLog(rawLog.replace('{target}', logTargetName || (logTarget ? logTarget.card.name : ''))
       .replace('{source}', source ? source.name : '')
       .replace('{deck}', pl.deck.length)
-      .replace('{owner}', pl === G.player ? 'あなた' : 'AI')
+      .replace('{owner}', actorLabel(pl))
       .replace('{aiPrefix}', pl === G.player ? '' : 'AI：')
-      .replace('{caster}', target && target.pl ? (target.pl === G.player ? 'あなた' : 'AI') : '')
+      .replace('{caster}', target && target.pl ? actorLabel(target.pl) : '')
       .replace('{spawned}', spawnedCount)
       .replace('{amount}', logAmount !== null ? logAmount : '')
       .replace('{beforeAtk}', swapBefore ? swapBefore.atk : '')
@@ -1606,6 +1606,13 @@ function applyCounterIfAny(pl, card) {
   return true;
 }
 
+// ログの主語。Guest操作を盤面反転して適用中はG.playerが相手側なので入れ替える
+// （そのまま出すとHost画面で「あなたが召喚」と逆に表示される）
+function actorLabel(pl) {
+  const isLocal = G._applyingGuestAction ? pl === G.enemy : pl === G.player;
+  return isLocal ? 'あなた' : 'AI';
+}
+
 // オンラインGuest送信用アクションを組み立てる（対象indexは呼び出し時点の盤面で確定）
 function buildOnlineAction(type, target, extra) {
   if (!G.onlineMode || G._applyingGuestAction) return null;
@@ -1660,7 +1667,7 @@ function executePlayCard(pl, handIdx, target) {
     // 速攻: can attack immediately (no sleeping)
     if (bc.keyword.includes('速攻')) bc.sleeping = false;
     pl.field.push(bc);
-    addLog(`${isPlayer?'あなた':'AI'}が「${card.name}」を召喚`, 'important');
+    addLog(`${actorLabel(pl)}が「${card.name}」を召喚`, 'important');
     onCardEnterField(pl, bc);
 
     // Trigger 登場時
@@ -1677,7 +1684,7 @@ function executePlayCard(pl, handIdx, target) {
 
     const bc = {...card, uid: Math.random()};
     pl.field.push(bc);
-    addLog(`${isPlayer?'あなた':'AI'}が「${card.name}」を設置`, 'important');
+    addLog(`${actorLabel(pl)}が「${card.name}」を設置`, 'important');
     applyShrineEffect(pl, bc, card, isPlayer);
     onCardEnterField(pl, bc); // ターン開始/終了時トリガーを登録
 
@@ -1724,7 +1731,7 @@ function executePlayCard(pl, handIdx, target) {
       return;
     }
 
-    addLog(`${isPlayer?'あなた':'AI'}が「${card.name}」を使用`, 'important');
+    addLog(`${actorLabel(pl)}が「${card.name}」を使用`, 'important');
     // スペルのダメージ・回復数字用に、解決前のHPと座標を捕捉する
     const spellSnap = G._applyingGuestAction ? null : captureSpellSnapshot(card);
     if (!G._applyingGuestAction) animSpellCutin(card);
@@ -1796,14 +1803,14 @@ function spawnToken(pl, tpl) {
 
 function applyHeal(pl, amount, source) {
   pl.hp = Math.min(pl.maxHp, pl.hp + amount);
-  addLog(`${pl === G.player ? 'あなた' : 'AI'}: ${amount}点回復 (HP: ${pl.hp})`, 'heal');
+  addLog(`${actorLabel(pl)}: ${amount}点回復 (HP: ${pl.hp})`, 'heal');
   // 回復時リスナー発火
   [...pl.healListeners].forEach(l => l.fn());
 }
 
 function dealDamage(pl, amount) {
   pl.hp -= amount;
-  addLog(`${pl === G.player ? 'あなた' : 'AI'}に${amount}点ダメージ`, 'damage');
+  addLog(`${actorLabel(pl)}に${amount}点ダメージ`, 'damage');
   checkHp(pl);
 
   // 被ダメ時リスナー発火
@@ -1890,7 +1897,9 @@ function checkHp(pl) {
     const saved = pl.hpZeroListeners.length > 0 && pl.hpZeroListeners[0].fn();
     if (saved) return;
     G.gameOver = true;
-    const playerWon = pl === G.enemy;
+    // Guest操作の適用中は盤面が反転していてG.player=Guest / G.enemy=Host（自分）。
+    // そのまま pl === G.enemy で判定するとHost画面の勝敗が逆転する
+    const playerWon = G._applyingGuestAction ? pl === G.player : pl === G.enemy;
     const overlay = document.getElementById('game-overlay');
     const title = document.getElementById('overlay-title');
     title.textContent = playerWon ? 'VICTORY' : 'DEFEAT';
@@ -2223,6 +2232,7 @@ function playerAttackTarget(target) {
 
   const defCard = target.type === 'unit' ? target.card : null;
   const attackerUid = attacker.uid;
+  const GAtSend = G; // snapshotで盤面が差し替わったか判定用
 
   // オンライン：攻撃を送信
   if (G.onlineMode) {
@@ -2242,9 +2252,11 @@ function playerAttackTarget(target) {
   // 攻撃アニメーション→結果確定＋即時再描画＋ダメージ数字（animation-1）
   animAttack(attacker, true).then(() => {
     // オンラインGuest: Hostのsnapshotが先に届いて盤面が差し替わっていたら、
-    // ローカル解決はしない（snapshotが正本。二重にダメージが入るのを防ぐ）
+    // ローカル解決はしない（snapshotが正本。二重にダメージが入るのを防ぐ）。
+    // uidはsnapshotでも同じなので、Gオブジェクト自体の差し替えで判定する。
+    // 古い盤面オブジェクトで解決すると checkHp が相手を特定できず敗北表示になる
     if (G.onlineMode && Online.myRole !== 'host' &&
-        !G.player.field.some(c => c.uid === attackerUid)) {
+        (G !== GAtSend || !G.player.field.some(c => c.uid === attackerUid))) {
       renderAll();
       return;
     }

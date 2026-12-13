@@ -768,7 +768,9 @@ function presentationAfterRender() {
 
 // ===== RENDER =====
 function renderAll() {
-  if (!G.player) return;
+  // HostがGuest操作を盤面反転して適用中は描画しない（反転した画面が残り、
+  // 相手の手札まで見えてしまうため）。適用後にHost視点で再描画される
+  if (!G.player || G._applyingGuestAction) return;
 
   // HUD
   document.getElementById('hud-turn').textContent = `ターン ${G.turn}`;
@@ -1009,6 +1011,7 @@ function renderField(elId, field, isPlayer) {
 }
 
 function renderHand() {
+  if (G._applyingGuestAction) return; // 反転適用中に相手の手札を描かない
   const handEl = document.getElementById('player-hand');
   handEl.innerHTML = '';
 

@@ -143,14 +143,15 @@ function deserializeState(snap) {
   function restorePlayer(data) {
     if (!data) return null;
     const pl = {
-      hp: data.hp || 25,
-      maxHp: data.maxHp || 25,
-      mana: data.mana || 0,
-      maxMana: data.maxMana || 0,
-      deckOutCount: data.deckOutCount || 0,
-      sigilUseCount: data.sigilUseCount || 0,
-      sigilMaxUse: data.sigilMaxUse || 1,
-      sigilDiscount: data.sigilDiscount || 0,
+      // || だとHP0（決着）が25に戻って勝敗が逆転するため ?? を使う
+      hp: data.hp ?? 25,
+      maxHp: data.maxHp ?? 25,
+      mana: data.mana ?? 0,
+      maxMana: data.maxMana ?? 0,
+      deckOutCount: data.deckOutCount ?? 0,
+      sigilUseCount: data.sigilUseCount ?? 0,
+      sigilMaxUse: data.sigilMaxUse ?? 1,
+      sigilDiscount: data.sigilDiscount ?? 0,
       sigil: { ...(data.sigil || {}) },
       deck:  (data.deck  || []).map(restoreCard),
       hand:  (data.hand  || []).map(restoreCard),
@@ -366,9 +367,13 @@ function hostStartListeningActions() {
       try {
         await applyGuestAction(action.type, action.payload || {});
         Online.lastAppliedSeq = action.seq;
+        // 適用中（盤面反転中）の描画は止めてあるので、Host視点で描き直す。
+        // シジル・捨てる選択等、適用側に描画がないアクションもこれで反映される
+        renderAll();
         await hostPushSnapshot();
       } catch (e) {
         console.error('[Sync] applyGuestAction failed:', e, action);
+        renderAll(); // 失敗時も表示をHost視点に戻す
       }
     });
   });
