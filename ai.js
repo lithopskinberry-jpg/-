@@ -115,7 +115,7 @@ function aiAct() {
         else dealDamage(player, 1);
         addLog('AIシジル発動：焦熱', 'damage');
         break;
-      case 'mid': spawnToken(ai, {id:'tok_mid', name:'フェアリー', type:'ユニット', cost:0, atk:1, hp:1, keyword:'', trigger:'', effect:''}); addLog('AIシジル発動：召喚','important'); break;
+      case 'mid': spawnToken(ai, {id:'tok_mid', name:'フェアリー', type:'ユニット', cost:1, atk:1, hp:1, keyword:'', trigger:'', effect:''}); addLog('AIシジル発動：召喚','important'); break;
       case 'draw': drawCard(ai); addLog('AIシジル発動：叡智','important'); break;
       case 'heal': addLog('AIシジル発動：治癒', 'heal'); applyHeal(ai, 2, null); break;
       case 'buff': if (target && target.card) { target.card.currentAtk++; } addLog('AIシジル発動：鼓舞','heal'); break;
@@ -243,6 +243,41 @@ function getDeclaredAITarget(card, ai, player, difficulty) {
         .sort((a, b) => (b.currentHp - b.currentAtk) - (a.currentHp - a.currentAtk))[0];
       return t ? {type: 'unit', card: t} : null;
     }
+    case 'transformHighestAtkOrNull': {
+      // c102キルケーの薬（やさしい）：最高ATKの敵を変える
+      return byHighestAtk ? {type: 'unit', card: byHighestAtk} : null;
+    }
+    case 'transformBestOrNull': {
+      // c102キルケーの薬（ふつう/つよい）：障壁持ちは剥がすだけなので避け、
+      // 死亡時効果・キーワード・バフ込みで価値の高い敵を優先。弱い敵には温存
+      const score = (u) => aiUnitValue(u, player)
+        + (u.trigger && u.trigger.includes('死亡時') ? 2.5 : 0)
+        + Math.max(0, (u.currentAtk + u.currentHp) - (u.atk + u.hp)) * 0.5;
+      const pool = enemyUnits.filter(u => !(u.keyword?.includes('障壁') && !u.shieldBroken));
+      const best = [...pool].sort((a, b) => score(b) - score(a))[0];
+      if (!best) return null;
+      const worthwhile = score(best) >= 7.5 || best.cost >= 5 ||
+        (best.trigger && best.trigger.includes('死亡時'));
+      return worthwhile ? {type: 'unit', card: best} : null;
+    }
+    case 'searchOrNull': {
+      // c103/c104サーチ：候補がなければ使わない。タイミングは難易度で調整
+      const candidates = searchCandidates(ai, effect);
+      if (candidates.length === 0) return null;
+      if (difficulty === 'easy') return {type: 'face'};
+      const isLowSearch = effect.filter && effect.filter.maxCost !== undefined;
+      if (isLowSearch) {
+        // 手札に出せる低コストユニットがあるなら急がない（つよいはより温存）
+        const hasPlayableLow = ai.hand.some(c => c.type === 'ユニット' && effectiveCost(c) <= ai.mana);
+        if (difficulty === 'hard' && hasPlayableLow && ai.hand.length >= 4) return null;
+        if (difficulty === 'normal' && hasPlayableLow && ai.mana <= 3) return null;
+      } else {
+        // 高コストサーチ：序盤に大型を抱え込むと手札を圧迫するので温存
+        if (ai.maxMana < 4 && ai.hand.length >= 5) return null;
+        if (difficulty === 'hard' && ai.maxMana < 5 && ai.hand.length >= 4) return null;
+      }
+      return {type: 'face'};
+    }
     case 'lethalFaceOrNull': {
       const fieldAtk = ai.field.filter(c => c.type === 'ユニット').reduce((sum, u) => sum + u.currentAtk, 0);
       return (fieldAtk + effect.amount >= player.hp) ? {type: 'face'} : null;
@@ -269,6 +304,21 @@ function getDeclaredBattlecryTarget(card, ai, player, difficulty) {
       return {type: 'multi', targets: sorted.slice(0, count).map(card => ({card}))};
     }
     return sorted.length === 1 ? {type: 'unit', card: sorted[0]} : null;
+  }
+  if (policy === 'copyAllyRandom' || policy === 'copyAllyBest') {
+    // c101エコー：自分の他のユニット（トークン除外）のコピーを選ぶ。
+    // 対象がいなければ対象なしで召喚のみ（2/3として出す）
+    const allies = ai.field.filter(c => c.type === 'ユニット' && !isTokenCard(c));
+    if (allies.length === 0) return null;
+    if (policy === 'copyAllyRandom') {
+      return {type: 'unit', card: allies[Math.floor(Math.random() * allies.length)], isAlly: true};
+    }
+    const score = (u) => aiUnitValue(u, ai) + u.cost * 0.8
+      + (u.trigger && u.trigger.includes('登場時') ? 2.0 : 0)
+      + (difficulty === 'hard' && ai.hp <= 10 && (u.keyword || '').includes('守護') ? 2.0 : 0)
+      + (difficulty === 'hard' && player.hp <= 10 && (u.keyword || '').includes('速攻') ? 2.0 : 0);
+    const best = [...allies].sort((a, b) => score(b) - score(a))[0];
+    return {type: 'unit', card: best, isAlly: true};
   }
   let t = null;
   if (policy === 'weakestEnemyOrFace') {
@@ -386,6 +436,26 @@ function aiCardValue(card, ai, player) {
     val += enemyUnitCardsInHand;
     // 相手フィールドにユニットが多い＝これ以上出してくる可能性大
     val += player.field.filter(c => c.type === 'ユニット').length;
+  }
+
+  // 新カード（c101〜c104）の状況補正
+  const playKind = (getCardEffects(card, 'play')[0] || {}).kind;
+  const battlecryKind = (getCardEffects(card, 'battlecry')[0] || {}).kind;
+  if (battlecryKind === 'copyToHand') {
+    // コピー対象がいなければただの2/3なので温存寄りに
+    const hasCopyTarget = ai.field.some(c => c.type === 'ユニット' && !isTokenCard(c));
+    val += hasCopyTarget ? 2 : -3;
+  }
+  if (playKind === 'transform') {
+    const threat = player.field.filter(c => c.type === 'ユニット')
+      .sort((a, b) => aiUnitValue(b, player) - aiUnitValue(a, player))[0];
+    if (!threat) val -= 8;
+    else if (threat.trigger && threat.trigger.includes('死亡時')) val += 2;
+  }
+  if (playKind === 'search') {
+    const eff = getSearchEffect(card);
+    if (!eff || searchCandidates(ai, eff).length === 0) val -= 10;
+    else if (ai.hand.length <= 3) val += 1.5;
   }
 
   return val;
@@ -564,7 +634,7 @@ function aiActNormal(difficulty) {
         if (target && target.type === 'unit') dealDamageToUnit(target.card, 1);
         else dealDamage(player, 1);
         addLog('AIシジル発動：焦熱', 'damage'); break;
-      case 'mid': spawnToken(ai, {id:'tok_mid', name:'フェアリー', type:'ユニット', cost:0, atk:1, hp:1, keyword:'', trigger:'', effect:''}); addLog('AIシジル発動：召喚','important'); break;
+      case 'mid': spawnToken(ai, {id:'tok_mid', name:'フェアリー', type:'ユニット', cost:1, atk:1, hp:1, keyword:'', trigger:'', effect:''}); addLog('AIシジル発動：召喚','important'); break;
       case 'draw': drawCard(ai); addLog('AIシジル発動：叡智','important'); break;
       case 'heal':
         addLog('AIシジル発動：治癒','heal');
@@ -922,6 +992,20 @@ function getAIHardSpellTarget(card, ai, player) {
     return base;
   }
 
+  // 変化（c102）：価値の低い敵や障壁持ち（剥がすだけ）に切らない
+  if (effect.kind === 'transform' && base.type === 'unit' && base.card) {
+    if (base.card.keyword?.includes('障壁') && !base.card.shieldBroken) return null;
+    const hasDeathrattle = base.card.trigger && base.card.trigger.includes('死亡時');
+    if (aiUnitValue(base.card, player) < 7 && !hasDeathrattle
+        && !(base.card.keyword || '').includes('守護')) return null;
+    return base;
+  }
+
+  // サーチ（c103/c104）：候補なしは使わない（タイミング判定はポリシー側）
+  if (effect.kind === 'search') {
+    return searchCandidates(ai, effect).length > 0 ? base : null;
+  }
+
   // デバフ・睡眠：攻撃力の低い敵に切らない
   if ((effect.kind === 'debuff' || effect.kind === 'sleep')
       && base.type === 'unit' && base.card && base.card.currentAtk <= 1 && cost >= 3) {
@@ -981,4 +1065,32 @@ function aiHardSigilTarget(ai, player) {
     default:
       return {target: null};
   }
+}
+
+// サーチ候補の選択（c103アリアドネの糸 / c104パンドラの箱）
+// やさしい：ランダム、ふつう：最もコストが高いもの、つよい：状況評価
+function aiChooseSearchCard(ai, player, candidates, effect) {
+  if (!candidates || candidates.length === 0) return null;
+  const difficulty = G.aiDifficulty || 'normal';
+  if (difficulty === 'easy') {
+    return candidates[Math.floor(Math.random() * candidates.length)];
+  }
+  if (difficulty === 'normal') {
+    return [...candidates].sort((a, b) =>
+      b.cost - a.cost || (b.atk + b.hp) - (a.atk + a.hp))[0];
+  }
+  // つよい：盤面・HP状況で選ぶ
+  const incoming = player.field.filter(c => c.type === 'ユニット')
+    .reduce((sum, u) => sum + Math.max(0, u.currentAtk + getAuraBonus(player).atk), 0);
+  const score = (c) => {
+    let v = aiCardValue(c, ai, player) + c.cost * 0.5;
+    if ((c.keyword || '').includes('守護') && (ai.hp <= 12 || incoming >= ai.hp - 3)) v += 3;
+    if ((c.keyword || '').includes('速攻') && player.hp <= 12) v += 3;
+    if (c.trigger && c.trigger.includes('登場時')) v += 1.5;
+    // 次ターンに出せる範囲を優先し、出せない大型は割り引く
+    if (c.cost <= ai.maxMana + 1) v += 1;
+    else v -= (c.cost - (ai.maxMana + 1)) * 0.7;
+    return v;
+  };
+  return [...candidates].sort((a, b) => score(b) - score(a))[0];
 }

@@ -326,6 +326,8 @@ function dragPlayStillPlayable(card) {
   const chooseEff = getChooseEffect(card);
   if (chooseEff && (chooseEff.target.skipIfNoCandidate || chooseEff.target.requireCandidate) &&
       declaredTargetCandidates(chooseEff).length === 0) return false;
+  const searchEff = getSearchEffect(card);
+  if (searchEff && searchCandidates(G.player, searchEff).length === 0) return false;
   return true;
 }
 function dragPlayCanStart(card) {
@@ -829,7 +831,7 @@ function renderAll() {
   hpBtn.className = 'ctrl-sigil' + (G.player.sigilUseCount >= G.player.sigilMaxUse || G.player.mana < getSigilCost() ? ' used' : '');
   // discard中はターン終了不可
   const endBtn = document.getElementById('btn-end-turn');
-  if (endBtn) endBtn.disabled = !G.isPlayerTurn || G.phase === 'discard' || G.gameOver;
+  if (endBtn) endBtn.disabled = !G.isPlayerTurn || G.phase === 'discard' || G.phase === 'search' || G.gameOver;
 
   // Portrait targetable
   const pPortrait = document.getElementById('player-portrait');
@@ -928,9 +930,10 @@ function renderField(elId, field, isPlayer) {
           const side = chooseEffect.target.side;
           const sideOk = side === 'any' ? true : side === 'ally' ? isPlayer : !isPlayer;
           const zone = chooseEffect.target.zone;
-          const zoneOk = zone === 'shrine' ? card.type === '陣地'
+          const zoneOk = (zone === 'shrine' ? card.type === '陣地'
             : zone === 'unitOrShrine' ? (card.type === 'ユニット' || card.type === '陣地')
-            : card.type === 'ユニット';
+            : card.type === 'ユニット') &&
+            !(chooseEffect.target.nonTokenOnly && isTokenCard(card));
           if (sideOk && zoneOk) {
             cardEl.classList.add('targetable');
             cardEl.onclick = () => onClickTarget({type:'unit', card, isAlly: isPlayer});
@@ -988,7 +991,7 @@ function renderField(elId, field, isPlayer) {
       const dHp  = isPlayer ? displayHp(card, G.player)  : displayHp(card, G.enemy);
       cardEl.innerHTML = `
         <div class="gc-cost ${effectiveCost(card) > (G.isPlayerTurn ? G.player.mana : G.enemy.mana) ? 'cant-pay' : ''}">${effectiveCost(card)}</div>
-        <div class="gc-art"><img src="card/${card.id}.jpg" alt="${card.name}" onerror="this.parentElement.style.background='var(--bg3)'"></div>
+        <div class="gc-art"><img src="card/${card.id}.jpg" alt="${card.name}" onerror="this.parentElement.innerHTML='<div style=\'display:flex;align-items:center;justify-content:center;height:100%;font-size:1.4rem;\'>⚔️</div>'"></div>
         <div class="gc-stats"><span class="atk">${dAtk}</span><span class="hp-stat ${card.currentHp < card.hp ? 'hurt' : ''}">${dHp}</span></div>
       `;
     } else {
@@ -1013,14 +1016,16 @@ function renderHand() {
     const cardEl = document.createElement('div');
     cardEl.className = 'game-card in-hand';
     const fieldFull = (card.type === 'ユニット' || card.type === '陣地') && G.player.field.length >= 5;
-    const canPlay = effectiveCost(card) <= G.player.mana && G.isPlayerTurn && !fieldFull;
+    const searchEff = getSearchEffect(card);
+    const noSearchCandidate = !!(searchEff && searchCandidates(G.player, searchEff).length === 0);
+    const canPlay = effectiveCost(card) <= G.player.mana && G.isPlayerTurn && !fieldFull && !noSearchCandidate;
     if (canPlay) cardEl.classList.add('playable');
     if (G.selectedCard?.source === 'hand' && G.selectedCard?.idx === idx) cardEl.classList.add('selected');
 
     if (card.type === 'ユニット') {
       cardEl.innerHTML = `
         <div class="gc-cost ${!canPlay ? 'cant-pay' : ''}">${effectiveCost(card)}</div>
-        <div class="gc-art"><img src="card/${card.id}.jpg" alt="${card.name}" onerror="this.parentElement.style.background='var(--bg3)'"></div>
+        <div class="gc-art"><img src="card/${card.id}.jpg" alt="${card.name}" onerror="this.parentElement.innerHTML='<div style=\'display:flex;align-items:center;justify-content:center;height:100%;font-size:1.4rem;\'>⚔️</div>'"></div>
         <div class="gc-stats"><span class="atk">${card.atk}</span><span class="hp-stat">${card.hp}</span></div>
       `;
     } else {

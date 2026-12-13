@@ -770,10 +770,13 @@ function showCardConfirm(handIdx) {
   const noFieldTarget = !!(confirmChoose && confirmChoose.target.zone === 'shrine' &&
     confirmChoose.target.skipIfNoCandidate &&
     declaredTargetCandidates(confirmChoose).length === 0);
-  const canPlay = effectiveCost(card) <= G.player.mana && !fieldFull && !noFieldTarget;
+  // サーチ（c103/c104）：デッキに候補がなければ使用不可
+  const searchEff = getSearchEffect(card);
+  const noSearchCandidate = !!(searchEff && searchCandidates(G.player, searchEff).length === 0);
+  const canPlay = effectiveCost(card) <= G.player.mana && !fieldFull && !noFieldTarget && !noSearchCandidate;
   playBtn.disabled = !canPlay;
   playBtn.textContent = !canPlay && fieldFull ? 'フィールド満員'
-    : !canPlay && noFieldTarget ? '対象なし'
+    : !canPlay && (noFieldTarget || noSearchCandidate) ? '対象なし'
     : canPlay ? '召喚・使用' : 'マナ不足';
 
   playBtn.onclick = () => {
@@ -891,6 +894,48 @@ function isDeclaredHealChoose(card) {
   return !!(e && e.kind === 'heal');
 }
 
+// トークン判定（c101エコーの対象外）。spawnToken が _isToken を立てるほか、
+// tok_ 形式id・キメラ等もトークンとして扱う。オンライン同期では isToken で運ぶ。
+function isTokenCard(card) {
+  return !!(card && (card._isToken || card.isToken ||
+    (typeof card.id === 'string' && card.id.startsWith('tok_'))));
+}
+
+// サーチ宣言（c103アリアドネの糸 / c104パンドラの箱）
+function getSearchEffect(card) {
+  return getCardEffects(card, 'play').find(e => e.kind === 'search') || null;
+}
+function searchFilterMatch(card, filter) {
+  if (!card || !filter) return false;
+  if (filter.type && card.type !== filter.type) return false;
+  if (filter.maxCost !== undefined && card.cost > filter.maxCost) return false;
+  if (filter.minCost !== undefined && card.cost < filter.minCost) return false;
+  return true;
+}
+function searchCandidates(pl, effect) {
+  return pl.deck.filter(c => searchFilterMatch(c, effect.filter));
+}
+function shuffleDeck(pl) {
+  for (let i = pl.deck.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [pl.deck[i], pl.deck[j]] = [pl.deck[j], pl.deck[i]];
+  }
+}
+// サーチ解決の共通処理：デッキから1枚抜いて手札へ、残りをシャッフル。
+// ログにカード名は出さない（オンラインで相手にサーチ内容が見えないようにする）
+function resolveSearchPick(pl, effect, picked) {
+  const idx = pl.deck.indexOf(picked);
+  if (idx < 0) return false;
+  pl.deck.splice(idx, 1);
+  pl.hand.push(picked);
+  shuffleDeck(pl);
+  const f = effect.filter || {};
+  const range = f.maxCost !== undefined ? `コスト${f.maxCost}以下の`
+    : f.minCost !== undefined ? `コスト${f.minCost}以上の` : '';
+  addLog(`${pl === G.player ? 'あなた' : 'AI'}：デッキから${range}ユニット1枚を手札に加えた`, 'important');
+  return true;
+}
+
 // 宣言の対象候補ユニット（プレイヤー視点の対象選択可否判定用）
 function declaredTargetCandidates(effect) {
   const t = effect.target || {};
@@ -899,9 +944,10 @@ function declaredTargetCandidates(effect) {
     : [G.player, G.enemy];
   const zone = t.zone || 'unit';
   return fields.flatMap(pl => pl.field.filter(c =>
-    zone === 'shrine' ? c.type === '陣地'
+    (zone === 'shrine' ? c.type === '陣地'
     : zone === 'unitOrShrine' ? (c.type === 'ユニット' || c.type === '陣地')
-    : c.type === 'ユニット'));
+    : c.type === 'ユニット') &&
+    !(t.nonTokenOnly && isTokenCard(c))));
 }
 
 function resolveDeclaredTargets(pl, source, effect, target) {
@@ -984,8 +1030,10 @@ function resolveDeclaredTargets(pl, source, effect, target) {
       const sideOk = t.side === 'any' ? (inAlly || inEnemy)
         : t.side === 'ally' ? inAlly
         : inEnemy;
-      if (sideOk) return [{type: 'unit', card: target.card}];
-      return [];
+      if (!sideOk) return [];
+      if (t.excludeSelf && source && target.card === source) return [];
+      if (t.nonTokenOnly && isTokenCard(target.card)) return [];
+      return [{type: 'unit', card: target.card}];
     }
     if (target && (target.type === 'face' || target.type === 'ally')) {
       if (t.zone !== 'faceOrUnit' && t.zone !== 'face') return [];
@@ -1086,9 +1134,12 @@ function applyDeclaredEffect(pl, source, effect, target) {
         if (effect.token) {
           const count = effect.count || 1;
           // copyOf: 既存カード定義のコピーを召喚（c53グリフォン）
+          // トークンコストは定義の cost をそのまま持たせる（将来のバウンス出し直し用）。
+          // copyOf（c53グリフォン）は元カードのコストをそのまま持つ
           const tpl = effect.token.copyOf
-            ? {...ALL_CARDS.find(c => c.id === effect.token.copyOf), cost: 0}
-            : {...effect.token, type: 'ユニット', cost: 0, trigger: '', effect: '', aiRole: ''};
+            ? {...ALL_CARDS.find(c => c.id === effect.token.copyOf)}
+            : {...effect.token, type: 'ユニット', trigger: '', effect: '', aiRole: ''};
+          if (tpl.cost === undefined) tpl.cost = 0;
           for (let i = 0; i < count; i++) {
             if (pl.field.length >= 5) break;
             spawnToken(pl, tpl);
@@ -1118,7 +1169,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
         break;
       case 'addTokenToHand':
         if (effect.token) {
-          pl.hand.push({...effect.token, type: 'ユニット', cost: 0, trigger: '', effect: '', aiRole: '', uid: Math.random()});
+          pl.hand.push({...effect.token, type: 'ユニット', trigger: '', effect: '', aiRole: '', _isToken: true, uid: Math.random()});
         }
         break;
       case 'discardRandom': {
@@ -1342,6 +1393,75 @@ function applyDeclaredEffect(pl, source, effect, target) {
           tgt.card.currentHp = swapBefore.atk;
           swapAfter = { atk: tgt.card.currentAtk, hp: tgt.card.currentHp };
         }
+        break;
+      }
+      case 'copyToHand': {
+        // c101エコー：自分の他のユニットの素のカードのコピーを手札に加える。
+        // バフ・ダメージ・睡眠・無効化等の盤面状態は写さず、定義から新規作成する
+        if (tgt && tgt.type === 'unit' && !isTokenCard(tgt.card)) {
+          const def = ALL_CARDS.find(c => c.id === tgt.card.id);
+          if (!def) { logSuppressed = true; break; }
+          if (pl.hand.length >= 7) {
+            addLog(`エコー：手札上限のため「${def.name}」のコピーがバーンされた`, 'damage');
+            logSuppressed = true;
+            break;
+          }
+          pl.hand.push({...def, uid: Math.random()});
+          addLog(`エコー：「${def.name}」のコピーを手札に加えた`, 'important');
+          logSuppressed = true;
+          if (pl === G.player) renderHand();
+        }
+        break;
+      }
+      case 'transform': {
+        // c102キルケーの薬：敵ユニットを2/3の豚に変える。
+        // 死亡時効果は発動せず、キーワード・効果・バフ・リスナーは消える。障壁で無効化
+        if (tgt && tgt.type === 'unit') {
+          const targetUnit = tgt.card;
+          const targetOwner = G.player.field.includes(targetUnit) ? G.player : G.enemy;
+          if (checkShield(targetUnit)) { logSuppressed = true; break; }
+          const idx = targetOwner.field.indexOf(targetUnit);
+          if (idx < 0) { logSuppressed = true; break; }
+          onCardLeaveField(targetOwner, targetUnit.uid);
+          const pig = {
+            id: (effect.token && effect.token.id) || 'tok_c102',
+            uid: Math.random(),
+            name: (effect.token && effect.token.name) || '豚',
+            type: 'ユニット',
+            cost: (effect.token && effect.token.cost) || 2,
+            atk: effect.atk || 2, hp: effect.hp || 3,
+            currentAtk: effect.atk || 2, currentHp: effect.hp || 3,
+            keyword: '', trigger: '', effect: '', aiRole: '',
+            sleeping: false, hasAttacked: false, shieldBroken: false,
+            tempBuffs: [], _isToken: true,
+          };
+          targetOwner.field.splice(idx, 1, pig);
+          addLog(`「${targetUnit.name}」は${pig.atk}/${pig.hp}の豚に変えられた`, 'damage');
+          logSuppressed = true;
+          renderAll();
+        }
+        break;
+      }
+      case 'search': {
+        // c103アリアドネの糸 / c104パンドラの箱：デッキから条件に合うユニットを選ぶ
+        const candidates = searchCandidates(pl, effect);
+        if (candidates.length === 0) { logSuppressed = true; break; }
+        if (pl === G.player && G._applyingGuestAction) {
+          // HostがGuest操作を適用中：選択はGuest側で行い、search-choiceで届く。
+          // Host側で検証できるよう、期待するフィルタを控えておく
+          G._pendingSearch = { filter: {...effect.filter} };
+          addLog('相手がデッキからカードを選んでいます', null);
+        } else if (pl === G.player) {
+          G.phase = 'search';
+          G.searchMode = { effect, sourceName: source ? source.name : '' };
+          showSearchModal(effect, source ? source.name : '');
+        } else {
+          const pick = (typeof aiChooseSearchCard === 'function')
+            ? aiChooseSearchCard(pl, opp, candidates, effect)
+            : candidates[0];
+          if (pick) resolveSearchPick(pl, effect, pick);
+        }
+        logSuppressed = true;
         break;
       }
       case 'sigilChange': {
@@ -1590,6 +1710,20 @@ function executePlayCard(pl, handIdx, target) {
       return;
     }
 
+    // サーチで候補がなければキャンセル・返金（UIでも使用不可にしている）
+    const searchEffect = getSearchEffect(card);
+    if (searchEffect && searchCandidates(pl, searchEffect).length === 0) {
+      pl.mana += effectiveCost(card);
+      pl.hand.splice(handIdx, 0, card);
+      G.phase = 'main';
+      G.selectedCard = null;
+      G.targetingMode = null;
+      clearTargetPrompt();
+      addLog(`「${card.name}」：デッキに対象のユニットがいません`, null);
+      renderAll();
+      return;
+    }
+
     addLog(`${isPlayer?'あなた':'AI'}が「${card.name}」を使用`, 'important');
     // スペルのダメージ・回復数字用に、解決前のHPと座標を捕捉する
     const spellSnap = G._applyingGuestAction ? null : captureSpellSnapshot(card);
@@ -1609,8 +1743,8 @@ function executePlayCard(pl, handIdx, target) {
   G.targetingMode = null;
   clearTargetPrompt();
 
-  // c62でdiscardモードに入った場合はphaseを維持する
-  if (G.phase !== 'discard') {
+  // c62でdiscardモード、サーチ選択中はphaseを維持する
+  if (G.phase !== 'discard' && G.phase !== 'search') {
     G.phase = 'main';
     G.selectedCard = null;
   }
@@ -1653,6 +1787,7 @@ function applySpell(pl, card, target, isPlayer) {
 function spawnToken(pl, tpl) {
   if (pl.field.length >= 5) return;
   const bc = createBoardCard({...tpl, uid: Math.random()});
+  bc._isToken = true;
   if (tpl.keyword && tpl.keyword.includes('速攻')) bc.sleeping = false;
   bc._owner = pl;
   pl.field.push(bc);
@@ -2197,6 +2332,68 @@ function executeAttack(atkPl, attacker, defPl, target) {
   showCardDetail(null);
 }
 
+// ===== SEARCH MODAL (アリアドネの糸 / パンドラの箱) =====
+// 候補だけを同名まとめて表示する（デッキ全体は見せない）
+function showSearchModal(effect, sourceName) {
+  let modal = document.getElementById('modal-search');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'modal-search';
+    modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.75);display:flex;align-items:center;justify-content:center;z-index:9999;';
+    modal.innerHTML = `
+      <div style="background:#1a1a2e;border:2px solid #a855f7;border-radius:12px;padding:1.5rem;max-width:460px;width:92%;max-height:86vh;overflow-y:auto;text-align:center;">
+        <div id="search-modal-title" style="font-size:1.1rem;color:#e2b4ff;margin-bottom:1rem;font-weight:bold;"></div>
+        <div id="search-list" style="display:flex;flex-wrap:wrap;gap:0.6rem;justify-content:center;margin-bottom:0.5rem;"></div>
+      </div>`;
+    document.body.appendChild(modal);
+  }
+  const f = effect.filter || {};
+  const range = f.maxCost !== undefined ? `コスト${f.maxCost}以下のユニット`
+    : f.minCost !== undefined ? `コスト${f.minCost}以上のユニット` : 'ユニット';
+  document.getElementById('search-modal-title').innerHTML =
+    `${sourceName}<br><span style="font-size:0.85rem;color:#ccc;">デッキから${range}を1枚選んでください</span>`;
+  const list = document.getElementById('search-list');
+  list.innerHTML = '';
+  // 同名をまとめて枚数表示、コスト順
+  const grouped = new Map();
+  searchCandidates(G.player, effect).forEach(c => {
+    if (!grouped.has(c.id)) grouped.set(c.id, {card: c, count: 0});
+    grouped.get(c.id).count++;
+  });
+  [...grouped.values()]
+    .sort((a, b) => a.card.cost - b.card.cost || a.card.name.localeCompare(b.card.name, 'ja'))
+    .forEach(({card, count}) => {
+      const btn = document.createElement('button');
+      btn.style.cssText = 'background:#2d2d4e;border:2px solid #555;border-radius:8px;padding:0.6rem 0.8rem;color:#fff;cursor:pointer;min-width:120px;font-size:0.85rem;text-align:left;';
+      const kw = card.keyword ? `<div style="font-size:0.72rem;color:#e2b4ff">${card.keyword}</div>` : '';
+      const eff = card.effect ? `<div style="font-size:0.72rem;color:#aaa;margin-top:2px">${card.effect}</div>` : '';
+      btn.innerHTML = `<div style="font-weight:bold">${card.cost}マナ ${card.name}${count > 1 ? ` ×${count}` : ''}</div>` +
+        `<div style="font-size:0.8rem;color:#ccc">${card.atk}/${card.hp}</div>${kw}${eff}`;
+      btn.onclick = () => completeSearchChoice(card.id);
+      list.appendChild(btn);
+    });
+  modal.style.display = 'flex';
+}
+
+// サーチ選択の確定（ローカル）。オンラインGuestは選択をHostへ送り、
+// Hostは search-choice アクションで検証して適用する
+function completeSearchChoice(cardId) {
+  if (!G.searchMode) return;
+  const effect = G.searchMode.effect;
+  const picked = G.player.deck.find(c => c.id === cardId && searchFilterMatch(c, effect.filter));
+  if (!picked) return;
+  G.searchMode = null;
+  G.phase = 'main';
+  const modal = document.getElementById('modal-search');
+  if (modal) modal.style.display = 'none';
+  resolveSearchPick(G.player, effect, picked);
+  if (G.onlineMode && !G._applyingGuestAction) {
+    if (Online.myRole === 'host') hostPushSnapshot();
+    else sendAction({ type: 'search-choice', cardId });
+  }
+  renderAll();
+}
+
 // ===== SIGIL CHANGE MODAL (天魔の魔女) =====
 function showSigilChangeModal() {
   let modal = document.getElementById('modal-sigil-change');
@@ -2287,7 +2484,7 @@ function executeSigil(target) {
       addLog('シジル発動：焦熱', 'damage');
       break;
     case 'mid':
-      spawnToken(G.player, {id:'tok_mid', name:'フェアリー', type:'ユニット', cost:0, atk:1, hp:1, keyword:'', trigger:'', effect:''});
+      spawnToken(G.player, {id:'tok_mid', name:'フェアリー', type:'ユニット', cost:1, atk:1, hp:1, keyword:'', trigger:'', effect:''});
       addLog('シジル発動：召喚', 'important');
       break;
     case 'draw':

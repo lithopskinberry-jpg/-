@@ -5,16 +5,16 @@ const ALL_CARDS = [
   {id:'c4', cost:1, name:'水精の清め', type:'スペル', atk:0, hp:0, keyword:'', trigger:'', effect:'自分または自ユニット一体を3点回復', aiRole:'healSpell', effects:[{trigger:'play',kind:'heal',amount:3,target:{side:'ally',zone:'faceOrUnit',select:'choose',count:1},ai:{easy:'allyFace',normal:'healSynergyOrAllyFace'}}]},
   {id:'c5', cost:1, name:'土精の足枷', type:'スペル', atk:0, hp:0, keyword:'', trigger:'', effect:'敵ユニット一体に-2/0デバフ', aiRole:'', effects:[{trigger:'play',kind:'debuff',atk:-2,hp:0,target:{side:'enemy',zone:'unit',select:'choose',count:1},ai:{easy:'highestAtkEnemyOrNull',normal:'highestAtkEnemyOrNull'},log:'-2/0デバフ',logClass:'damage'}]},
   {id:'c6', cost:2, name:'コボルト', type:'ユニット', atk:2, hp:2, keyword:'', trigger:'', effect:'', aiRole:''},
-  {id:'c7', cost:2, name:'ハーピー', type:'ユニット', atk:1, hp:1, keyword:'', trigger:'登場時', effect:'1/1トークンを召喚', aiRole:'', effects:[{trigger:'battlecry',kind:'summon',token:{id:'tok_c7',name:'ハーピー',atk:1,hp:1,keyword:''}}]},
+  {id:'c7', cost:2, name:'ハーピー', type:'ユニット', atk:1, hp:1, keyword:'', trigger:'登場時', effect:'1/1トークンを召喚', aiRole:'', effects:[{trigger:'battlecry',kind:'summon',token:{id:'tok_c7',name:'ハーピー',cost:1,atk:1,hp:1,keyword:''}}]},
   {id:'c8', cost:2, name:'マーメイド', type:'ユニット', atk:1, hp:2, keyword:'守護', trigger:'', effect:'', aiRole:''},
-  {id:'c9', cost:2, name:'スライム', type:'ユニット', atk:2, hp:1, keyword:'', trigger:'死亡時', effect:'1/1トークンを召喚', aiRole:'', effects:[{trigger:'deathrattle',kind:'summon',token:{id:'tok_c9',name:'ミニスライム',atk:1,hp:1,keyword:''},log:'ミニスライム召喚'}]},
+  {id:'c9', cost:2, name:'スライム', type:'ユニット', atk:2, hp:1, keyword:'', trigger:'死亡時', effect:'1/1トークンを召喚', aiRole:'', effects:[{trigger:'deathrattle',kind:'summon',token:{id:'tok_c9',name:'ミニスライム',cost:1,atk:1,hp:1,keyword:''},log:'ミニスライム召喚'}]},
   {id:'c10', cost:2, name:'火精の火遊び', type:'スペル', atk:0, hp:0, keyword:'', trigger:'', effect:'ユニット一体に2点ダメージ', aiRole:'', effects:[{trigger:'play',kind:'damage',amount:2,target:{side:'enemy',zone:'unit',select:'choose',count:1},ai:{easy:'highestAtkEnemyOrNull',normal:'killableOrHighestAtkEnemyOrNull'}}]},
   {id:'c11', cost:2, name:'アローレイン', type:'スペル', atk:0, hp:0, keyword:'', trigger:'', effect:'敵ユニット全体に1点ダメージ', aiRole:'', effects:[{trigger:'play',kind:'damage',amount:1,target:{side:'enemy',zone:'unit',select:'all'},ai:{easy:'enemyUnitsOrNull',normal:'enemyUnitsOrNull'},log:'敵全体1点ダメ',logClass:'damage'}]},
   {id:'c12', cost:2, name:'ホーリーベル', type:'陣地', atk:0, hp:0, keyword:'', trigger:'', effect:'自ユニット全体に+1/+1バフ（オーラ）', aiRole:'', effects:[{trigger:'aura',atk:1,hp:1,stack:true}]},
   {id:'c13', cost:3, name:'オーク', type:'ユニット', atk:3, hp:3, keyword:'', trigger:'', effect:'', aiRole:''},
   {id:'c14', cost:3, name:'ワーウルフ', type:'ユニット', atk:2, hp:2, keyword:'速攻', trigger:'', effect:'', aiRole:''},
   {id:'c15', cost:3, name:'ミノタウロス', type:'ユニット', atk:2, hp:3, keyword:'守護', trigger:'', effect:'', aiRole:''},
-  {id:'c16', cost:3, name:'レヴナント', type:'ユニット', atk:2, hp:3, keyword:'', trigger:'死亡時', effect:'1/2トークンを手札に加える', aiRole:'', effects:[{trigger:'deathrattle',kind:'addTokenToHand',token:{id:'tok_c16',name:'レヴナントの欠片',atk:1,hp:2,keyword:''},log:'レヴナントの欠片を入手'}]},
+  {id:'c16', cost:3, name:'レヴナント', type:'ユニット', atk:2, hp:3, keyword:'', trigger:'死亡時', effect:'1/2トークンを手札に加える', aiRole:'', effects:[{trigger:'deathrattle',kind:'addTokenToHand',token:{id:'tok_c16',name:'レヴナントの欠片',cost:1,atk:1,hp:2,keyword:''},log:'レヴナントの欠片を入手'}]},
   {id:'c17', cost:3, name:'スペクター', type:'ユニット', atk:2, hp:2, keyword:'障壁', trigger:'', effect:'', aiRole:''},
   {id:'c18', cost:3, name:'ラミア', type:'ユニット', atk:1, hp:3, keyword:'速攻・ドレイン', trigger:'', effect:'', aiRole:''},
   {id:'c19', cost:3, name:'戦乙女の激励', type:'スペル', atk:0, hp:0, keyword:'', trigger:'', effect:'自ユニット全体に+1/+1バフ', aiRole:'fieldBuff', effects:[{trigger:'play',kind:'buff',atk:1,hp:1,target:{side:'ally',zone:'unit',select:'all'},ai:{easy:'allyUnitsOrNull',normal:'face'},anim:true,log:'自軍全体+1/+1（永続）',logClass:'heal'}]},
@@ -41,15 +41,15 @@ const ALL_CARDS = [
   {id:'c40', cost:5, name:'快癒の光', type:'スペル', atk:0, hp:0, keyword:'', trigger:'', effect:'自分または自ユニット一体を8点回復', aiRole:'healSpell', effects:[{trigger:'play',kind:'heal',amount:8,target:{side:'ally',zone:'faceOrUnit',select:'choose',count:1},ai:{easy:'allyFace',normal:'healSynergyOrAllyFace'}}]},
   {id:'c41', cost:5, name:'霊薬-エリクシール', type:'スペル', atk:0, hp:0, keyword:'', trigger:'', effect:'2枚ドローし5点回復', aiRole:'healSpell', effects:[{trigger:'play',kind:'draw',amount:2,ai:{easy:'allyFace',normal:'allyFace'}},{trigger:'play',kind:'heal',amount:5,target:{side:'ally',zone:'face',select:'auto'},log:'2ドロー＋5点回復',logClass:'heal'}]},
   {id:'c42', cost:5, name:'不死鳥の揺籃', type:'陣地', atk:0, hp:0, keyword:'', trigger:'HP0時', effect:'HPを5にして自壊', aiRole:'emergencyHeal', effects:[{trigger:'hpZero',kind:'revive',amount:5,log:'不死鳥の揺籃発動：HPが5に回復！',logClass:'heal'}]},
-  {id:'c43', cost:6, name:'フェニックス', type:'ユニット', atk:3, hp:3, keyword:'', trigger:'死亡時', effect:'4/4トークンを召喚', aiRole:'', effects:[{trigger:'deathrattle',kind:'summon',token:{id:'tok_c43',name:'再誕の不死鳥',atk:4,hp:4,keyword:''},log:'再誕の不死鳥召喚'}]},
+  {id:'c43', cost:6, name:'フェニックス', type:'ユニット', atk:3, hp:3, keyword:'', trigger:'死亡時', effect:'4/4トークンを召喚', aiRole:'', effects:[{trigger:'deathrattle',kind:'summon',token:{id:'tok_c43',name:'再誕の不死鳥',cost:5,atk:4,hp:4,keyword:''},log:'再誕の不死鳥召喚'}]},
   {id:'c44', cost:6, name:'タラスク', type:'ユニット', atk:5, hp:5, keyword:'', trigger:'攻撃時', effect:'+2/0バフ', aiRole:'', effects:[{trigger:'attack',kind:'buff',atk:2,hp:0,target:{side:'ally',zone:'unit',select:'self'},log:'「{source}」攻撃時+2/0',logClass:'important'}]},
   {id:'c45', cost:6, name:'ヴァルキリー', type:'ユニット', atk:4, hp:4, keyword:'', trigger:'登場時', effect:'自ユニット全体に+1/+1バフ', aiRole:'fieldBuff', effects:[{trigger:'battlecry',kind:'buff',atk:1,hp:1,target:{side:'ally',zone:'unit',select:'all'},log:'自軍全体+1/+1',logClass:'heal'}]},
-  {id:'c46', cost:7, name:'アングルボザの子供達', type:'スペル', atk:0, hp:0, keyword:'', trigger:'', effect:'3/3先制・2/2ドレイン・1/1必殺トークンを召喚', aiRole:'fieldBuff', effects:[{trigger:'play',kind:'summon',token:{id:'tok_c46_1',name:'フェンリル',atk:3,hp:3,keyword:'先制'},ai:{easy:'face',normal:'face'}},{trigger:'play',kind:'summon',token:{id:'tok_c46_2',name:'ヨルムンガンド',atk:2,hp:2,keyword:'ドレイン'}},{trigger:'play',kind:'summon',token:{id:'tok_c46_3',name:'ヘル',atk:1,hp:1,keyword:'必殺'},log:'フェンリル・ヨルムンガンド・ヘル召喚'}]},
+  {id:'c46', cost:7, name:'アングルボザの子供達', type:'スペル', atk:0, hp:0, keyword:'', trigger:'', effect:'3/3先制・2/2ドレイン・1/1必殺トークンを召喚', aiRole:'fieldBuff', effects:[{trigger:'play',kind:'summon',token:{id:'tok_c46_1',name:'フェンリル',cost:4,atk:3,hp:3,keyword:'先制'},ai:{easy:'face',normal:'face'}},{trigger:'play',kind:'summon',token:{id:'tok_c46_2',name:'ヨルムンガンド',cost:3,atk:2,hp:2,keyword:'ドレイン'}},{trigger:'play',kind:'summon',token:{id:'tok_c46_3',name:'ヘル',cost:2,atk:1,hp:1,keyword:'必殺'},log:'フェンリル・ヨルムンガンド・ヘル召喚'}]},
   {id:'c47', cost:6, name:'破壊の言霊', type:'スペル', atk:0, hp:0, keyword:'', trigger:'', effect:'ユニット一体または陣地一つを破壊', aiRole:'', effects:[{trigger:'play',kind:'destroy',target:{side:'enemy',zone:'unitOrShrine',select:'choose',count:1},ai:{easy:'destroyTargetEnemyOrNull',normal:'destroyTargetEnemyOrNull'},aiRemoval:true}]},
   {id:'c48', cost:2, name:'ファウストの契約書', type:'陣地', atk:0, hp:0, keyword:'', trigger:'自ターン開始時', effect:'1点ダメージを受け1ドローする', aiRole:'', effects:[{trigger:'sot',kind:'damage',amount:1,target:{side:'ally',zone:'face',select:'auto'}},{trigger:'sot',kind:'draw',amount:1,log:'{owner}はファウストの契約書：1点ダメージ＆1ドロー',logClass:'damage'}]},
   {id:'c49', cost:7, name:'エンプーサ', type:'ユニット', atk:4, hp:4, keyword:'速攻・隠密', trigger:'', effect:'', aiRole:''},
   {id:'c50', cost:7, name:'スフィンクス', type:'ユニット', atk:3, hp:6, keyword:'先制・守護', trigger:'', effect:'', aiRole:''},
-  {id:'c51', cost:7, name:'エキドナ', type:'ユニット', atk:2, hp:4, keyword:'', trigger:'登場時', effect:'1/2トークンを最大4体召喚', aiRole:'', effects:[{trigger:'battlecry',kind:'summon',count:4,token:{id:'tok_c51',name:'蛇の子',atk:1,hp:2,keyword:''},logBurned:'大量展開：フィールド上限のため{burned}体がバーン'}]},
+  {id:'c51', cost:7, name:'エキドナ', type:'ユニット', atk:2, hp:4, keyword:'', trigger:'登場時', effect:'1/2トークンを最大4体召喚', aiRole:'', effects:[{trigger:'battlecry',kind:'summon',count:4,token:{id:'tok_c51',name:'蛇の子',cost:1,atk:1,hp:2,keyword:''},logBurned:'大量展開：フィールド上限のため{burned}体がバーン'}]},
   {id:'c52', cost:7, name:'ラグナロク', type:'スペル', atk:0, hp:0, keyword:'', trigger:'', effect:'全てのユニットを破壊', aiRole:'boardClear', effects:[{trigger:'play',kind:'destroyAll',scope:'units',ai:{easy:'boardClearStrongerOrNull',normal:'boardClearStrongerOrNull'},log:'全ユニット破壊！',logClass:'damage'}]},
   {id:'c53', cost:8, name:'鷲獅子の黄金洞', type:'陣地', atk:0, hp:0, keyword:'至高', trigger:'相手ターン終了時', effect:'グリフォンを召喚', aiRole:'', effects:[{trigger:'oppEot',kind:'summon',token:{copyOf:'c26'},log:'{aiPrefix}鷲獅子の黄金洞：グリフォン召喚',logClass:'important'}]},
   {id:'c54', cost:8, name:'ヒルド', type:'ユニット', atk:4, hp:6, keyword:'', trigger:'登場時', effect:'自ユニット全体に+2/+2バフ', aiRole:'fieldBuff', effects:[{trigger:'battlecry',kind:'buff',atk:2,hp:2,target:{side:'ally',zone:'unit',select:'all'},log:'自軍全体+2/+2',logClass:'heal'}]},
@@ -92,14 +92,35 @@ const ALL_CARDS = [
   {id:'c91', cost:6, name:'ワイトキング', type:'ユニット', atk:3, hp:3, keyword:'速攻', trigger:'登場時', effect:'デッキの残り枚数が10枚未満の場合、+5/+5を得る', aiRole:'finisher', effects:[{trigger:'battlecry',kind:'buff',atk:5,hp:5,target:{side:'ally',zone:'unit',select:'self'},condition:{deckBelow:10},log:'ワイトキング登場時：デッキ残り{deck}枚 → +5/+5獲得'}]},
   {id:'c92', cost:4, name:'アラクネ', type:'ユニット', atk:2, hp:4, keyword:'', trigger:'相手召喚時', effect:'相手が手札からユニットを召喚するたびに、そのユニットに2点ダメージ', aiRole:'trap', effects:[{trigger:'oppSummon',kind:'damage',amount:2,target:{side:'enemy',zone:'unit',select:'context'},log:'アラクネ発動：「{target}」に2点ダメージ',logClass:'damage'}]},
   {id:'c93', cost:7, name:'ミルメコレオ', type:'ユニット', atk:7, hp:2, keyword:'', trigger:'両者のターン開始時', effect:'両者のターン開始時、このユニットの攻撃力とHPを入れ替える', aiRole:'', effects:[{trigger:'sot',kind:'swapSelfStats',log:'{aiPrefix}ミルメコレオ：ATK/HPを入れ替え（{atk}/{hp}）',logClass:'important',renderAfter:true},{trigger:'oppSot',kind:'swapSelfStats',log:'{aiPrefix}ミルメコレオ：ATK/HPを入れ替え（{atk}/{hp}）',logClass:'important',renderAfter:true}]},
-  {id:'c94', cost:6, name:'ペリュトン', type:'ユニット', atk:5, hp:4, keyword:'', trigger:'相手ターン開始時', effect:'相手ターン開始時、影トークン（1/1 守護）を2体召喚する', aiRole:'', effects:[{trigger:'oppSot',kind:'summon',count:2,token:{id:'tok_c94',name:'影',atk:1,hp:1,keyword:'守護'},logSpawned:'{aiPrefix}ペリュトン：影トークン×{spawned}体召喚',logClass:'important',renderAfter:true}]},
+  {id:'c94', cost:6, name:'ペリュトン', type:'ユニット', atk:5, hp:4, keyword:'', trigger:'相手ターン開始時', effect:'相手ターン開始時、影トークン（1/1 守護）を2体召喚する', aiRole:'', effects:[{trigger:'oppSot',kind:'summon',count:2,token:{id:'tok_c94',name:'影',cost:1,atk:1,hp:1,keyword:'守護'},logSpawned:'{aiPrefix}ペリュトン：影トークン×{spawned}体召喚',logClass:'important',renderAfter:true}]},
   {id:'c95', cost:4, name:'マーリン', type:'ユニット', atk:3, hp:4, keyword:'', trigger:'スペル使用時', effect:'あなたがスペルを使用するたびに1枚ドローする', aiRole:'spellSynergy', effects:[{trigger:'spell',kind:'draw',amount:1,pop:true,log:'マーリン発動：1ドロー',logClass:'heal'}]},
   {id:'c96', cost:7, name:'レーテ', type:'ユニット', atk:4, hp:4, keyword:'', trigger:'登場時', effect:'登場時、相手の手札を最大2枚ランダムに破棄する', aiRole:'', effects:[{trigger:'battlecry',kind:'discardRandom',amount:2}]},
   {id:'c97', cost:3, name:'サキュバス', type:'ユニット', atk:2, hp:2, keyword:'', trigger:'登場時', effect:'登場時、敵ユニット一体のキーワード能力を無効化する', aiRole:'', effects:[{trigger:'battlecry',kind:'nullify',target:{side:'enemy',zone:'unit',select:'choose',count:1,skipIfNoCandidate:true},ai:{easy:'weakestEnemyOrFace',normal:'highestAtkEnemyOrFace'},log:'サキュバス登場時：「{target}」のキーワードを無効化',logClass:'damage'}]},
   {id:'c98', cost:3, name:'ロトパゴイ', type:'ユニット', atk:2, hp:1, keyword:'', trigger:'登場時', effect:'登場時、相手の手札をランダムに1枚破棄する', aiRole:'', effects:[{trigger:'battlecry',kind:'discardRandom',amount:1}]},
   {id:'c99', cost:8, name:'結束を破壊する話術', type:'スペル', atk:0, hp:0, keyword:'', trigger:'', effect:'相手の場のユニット一体を自分の場に移す。そのユニットは睡眠を得る', aiRole:'', effects:[{trigger:'play',kind:'steal',target:{side:'enemy',zone:'unit',select:'choose',count:1,requireCandidate:true},ai:{easy:'highestAtkEnemyOrNull',normal:'highestAtkEnemyOrNull'}}]},
   {id:'c100', cost:6, name:'天魔の魔女', type:'ユニット', atk:5, hp:5, keyword:'至高', trigger:'登場時', effect:'シジルの種類を変更できる。場にいる限りシジルのコストが-2される', aiRole:'', effects:[{trigger:'battlecry',kind:'sigilChange',discount:2}]},
+  {id:'c101', cost:4, name:'エコー', type:'ユニット', atk:2, hp:3, keyword:'', trigger:'登場時', effect:'登場時、自分の場の他のユニット一体のコピーを手札に加える（トークンは対象外）', aiRole:'', effects:[{trigger:'battlecry',kind:'copyToHand',target:{side:'ally',zone:'unit',select:'choose',count:1,skipIfNoCandidate:true,excludeSelf:true,nonTokenOnly:true},ai:{easy:'copyAllyRandom',normal:'copyAllyBest',hard:'copyAllyBest'}}]},
+  {id:'c102', cost:4, name:'キルケーの薬', type:'スペル', atk:0, hp:0, keyword:'', trigger:'', effect:'敵ユニット一体を2/3の豚に変える（キーワード・効果・バフは消える）', aiRole:'', effects:[{trigger:'play',kind:'transform',atk:2,hp:3,token:{id:'tok_c102',name:'豚',cost:2},target:{side:'enemy',zone:'unit',select:'choose',count:1,requireCandidate:true},ai:{easy:'transformHighestAtkOrNull',normal:'transformBestOrNull',hard:'transformBestOrNull'},aiRemoval:true}]},
+  {id:'c103', cost:2, name:'アリアドネの糸', type:'スペル', atk:0, hp:0, keyword:'', trigger:'', effect:'デッキからコスト3以下のユニット1枚を選んで手札に加える。デッキをシャッフルする', aiRole:'', effects:[{trigger:'play',kind:'search',filter:{type:'ユニット',maxCost:3},ai:{easy:'searchOrNull',normal:'searchOrNull',hard:'searchOrNull'}}]},
+  {id:'c104', cost:3, name:'パンドラの箱', type:'スペル', atk:0, hp:0, keyword:'', trigger:'', effect:'デッキからコスト5以上のユニット1枚を選んで手札に加える。デッキをシャッフルする', aiRole:'', effects:[{trigger:'play',kind:'search',filter:{type:'ユニット',minCost:5},ai:{easy:'searchOrNull',normal:'searchOrNull',hard:'searchOrNull'}}]},
 ];
+
+// トークンコスト（将来バウンスで手札に戻したときの出し直しコスト）。
+// キメラ（tok_c78）は元のユニットのコスト÷2（切り上げ）で可変のため表に含めない。
+// グリフォン（c53が召喚する元カードのあるトークン）は元カードc26のコスト4をそのまま持つ。
+const TOKEN_COSTS = {
+  tok_c7: 1,    // ハーピー 1/1
+  tok_c9: 1,    // ミニスライム 1/1
+  tok_c16: 1,   // レヴナントの欠片 1/2（手札に入る）
+  tok_c43: 5,   // 再誕の不死鳥 4/4
+  tok_c46_1: 4, // フェンリル 3/3 先制
+  tok_c46_2: 3, // ヨルムンガンド 2/2 ドレイン
+  tok_c46_3: 2, // ヘル 1/1 必殺
+  tok_c51: 1,   // 蛇の子 1/2
+  tok_c94: 1,   // 影 1/1 守護
+  tok_c102: 2,  // 豚 2/3（キルケーの薬）
+  tok_mid: 1,   // フェアリー 1/1（召喚シジル）
+};
 
 const SIGIL_LIST = [
   {id:'burn', name:'焦熱', icon:'🔥', cost:2, desc:'相手または敵ユニット一体に1点ダメージ'},

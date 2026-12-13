@@ -242,6 +242,7 @@ function playerEndTurnOnline() {
   if (Online.myRole !== 'host') return;
   if (!G.isPlayerTurn || G.gameOver) return;
   if (G.phase === 'discard') { addLog('捨てるカードを選んでください', null); return; }
+  if (G.phase === 'search') { addLog('デッキからカードを選んでください', null); return; }
 
   // Hostのターン終了処理
   triggerEndOfTurn(G.player);

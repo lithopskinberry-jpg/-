@@ -68,7 +68,9 @@ function serializeState(G) {
       uid: c.uid,
       name: c.name,
       type: c.type,
-      cost: c.cost,
+      // トークンコストも運ぶ。古い生成経路で cost が欠けていれば表から補う
+      cost: c.cost !== undefined ? c.cost
+        : (typeof TOKEN_COSTS !== 'undefined' ? TOKEN_COSTS[c.id] : undefined),
       atk: c.atk,
       hp: c.hp,
       keyword: c.keyword || '',
@@ -80,6 +82,8 @@ function serializeState(G) {
       sleeping: !!c.sleeping,
       hasAttacked: !!c.hasAttacked,
       shieldBroken: !!c.shieldBroken,
+      isToken: !!(c._isToken || c.isToken ||
+        (typeof c.id === 'string' && c.id.startsWith('tok_'))),
     };
   }
 
@@ -119,6 +123,23 @@ function deserializeState(snap) {
     };
   }
 
+  // 旧snapshot互換：トークンコスト設定前に保存された盤面・手札のトークンは
+  // cost が 0 / 欠落しているため、TOKEN_COSTS（元カードのあるトークンは定義）から補う。
+  // キメラ（tok_c78）は可変コストが保存済みなので触らない
+  function restoreCard(c) {
+    const card = { ...c };
+    const isTok = card.isToken || (typeof card.id === 'string' && card.id.startsWith('tok_'));
+    if (isTok && !card.cost) {
+      if (typeof TOKEN_COSTS !== 'undefined' && TOKEN_COSTS[card.id] !== undefined) {
+        card.cost = TOKEN_COSTS[card.id];
+      } else {
+        const def = ALL_CARDS.find(d => d.id === card.id);
+        if (def) card.cost = def.cost;
+      }
+    }
+    return card;
+  }
+
   function restorePlayer(data) {
     if (!data) return null;
     const pl = {
@@ -131,9 +152,9 @@ function deserializeState(snap) {
       sigilMaxUse: data.sigilMaxUse || 1,
       sigilDiscount: data.sigilDiscount || 0,
       sigil: { ...(data.sigil || {}) },
-      deck:  (data.deck  || []).map(c => ({ ...c })),
-      hand:  (data.hand  || []).map(c => ({ ...c })),
-      field: (data.field || []).map(c => ({ ...c })),
+      deck:  (data.deck  || []).map(restoreCard),
+      hand:  (data.hand  || []).map(restoreCard),
+      field: (data.field || []).map(restoreCard),
       ...makeEmptyListeners(),
     };
     return pl;
@@ -220,6 +241,8 @@ function guestApplySnapshot(snap) {
   const isFirstSnapshot = !G || !G.onlineMode;
   // c62の捨てる選択中なら、snapshotで盤面が差し替わっても選択状態を維持する
   const wasDiscarding = !isFirstSnapshot && G.phase === 'discard';
+  const wasSearching = !isFirstSnapshot && G.phase === 'search';
+  const prevSearchMode = wasSearching ? G.searchMode : null;
 
   G = deserializeState(snap);
   G.onlineMode  = true;
@@ -232,8 +255,9 @@ function guestApplySnapshot(snap) {
   G.isPlayerTurn = !G.isPlayerTurn;
 
   G.selectedCard = null;
-  G.phase        = wasDiscarding ? 'discard' : 'main';
+  G.phase        = wasDiscarding ? 'discard' : wasSearching ? 'search' : 'main';
   G.discardMode  = wasDiscarding;
+  G.searchMode   = prevSearchMode;
 
   Online.lastSnapshotSeq = snap.seq || 0;
 
@@ -450,7 +474,7 @@ async function applyGuestAction(type, payload) {
             addLog('（相手）シジル発動：焦熱', 'damage');
             break;
           case 'mid':
-            spawnToken(G.player, { id:'tok_mid', name:'フェアリー', type:'ユニット', cost:0, atk:1, hp:1, keyword:'', trigger:'', effect:'' });
+            spawnToken(G.player, { id:'tok_mid', name:'フェアリー', type:'ユニット', cost:1, atk:1, hp:1, keyword:'', trigger:'', effect:'' });
             addLog('（相手）シジル発動：召喚', 'important');
             break;
           case 'draw':
@@ -505,6 +529,27 @@ async function applyGuestAction(type, payload) {
           G.phase = 'main';
         }
       });
+      break;
+    }
+
+    case 'search-choice': {
+      // c103/c104：Guestのサーチ選択を検証して適用する。
+      // 直前の play-card 適用で控えたフィルタと、Guestのデッキ実在を確認する
+      const pending = G._pendingSearch;
+      if (pending && pending.filter) {
+        const idx = G.enemy.deck.findIndex(c =>
+          c.id === payload.cardId && searchFilterMatch(c, pending.filter));
+        if (idx >= 0) {
+          const picked = G.enemy.deck.splice(idx, 1)[0];
+          G.enemy.hand.push(picked);
+          shuffleDeck(G.enemy);
+          const f = pending.filter;
+          const range = f.maxCost !== undefined ? `コスト${f.maxCost}以下の`
+            : f.minCost !== undefined ? `コスト${f.minCost}以上の` : '';
+          addLog(`相手：デッキから${range}ユニット1枚を手札に加えた`, 'important');
+        }
+        G._pendingSearch = null;
+      }
       break;
     }
 
