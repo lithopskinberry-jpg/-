@@ -742,6 +742,25 @@
     background: rgba(80,180,255,0.18);
     box-shadow: inset 0 0 0 1px #7fd4ff;
   }
+  /* タップ経路の枠選択：置ける空き枠 */
+  .field-slot.placeable {
+    border-color: #7fd4ff;
+    background: rgba(80,180,255,0.12);
+    animation: placeable-pulse 1s ease-in-out infinite;
+    cursor: pointer;
+  }
+  @keyframes placeable-pulse {
+    0%, 100% { box-shadow: inset 0 0 0 1px rgba(127,212,255,0.4); }
+    50% { box-shadow: inset 0 0 0 2px rgba(127,212,255,0.95); }
+  }
+  /* 配置して対象選択中：置いた姿（半透明＋青枠で未確定を示す） */
+  .game-card.pending-placement {
+    opacity: 0.75;
+    border-color: #7fd4ff !important;
+    box-shadow: 0 0 10px rgba(127,212,255,0.7);
+    pointer-events: none;
+  }
+  .field-area .game-card { -webkit-touch-callout: none; }
   .field-area.highlight { background: rgba(74,158,255,0.06); border-color: var(--accent); }
 
   .board-divider {
@@ -1441,7 +1460,7 @@
         <div class="mode-desc">ルームを作成して友人と対戦しよう。</div>
       </div>
     </button>
-    <div style="text-align:center;font-size:0.7rem;color:rgba(0,0,0,0.45);">Ver. 2026.12.13f</div>
+    <div style="text-align:center;font-size:0.7rem;color:rgba(0,0,0,0.45);">Ver. 2026.12.13g</div>
   </div>
 </div>
 

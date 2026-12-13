@@ -23,13 +23,41 @@ function onClickTarget(target) {
     renderAll();
   } else if (G.phase === 'targeting') {
     if (G.targetingMode) {
-      executePlayCard(G.player, G.targetingMode.handIdx, target);
+      // 配置してから対象選択したカードは、選んだ枠に置かれる
+      executePlayCard(G.player, G.targetingMode.handIdx, target, G.targetingMode.slot);
     }
   } else if (G.phase === 'hero-targeting') {
     executeSigil(target);
   } else if (G.phase === 'attack-select') {
     playerAttackTarget(target);
   }
+}
+
+// ===== 長押しで詳細表示 =====
+// 対象選択中でも、対象を長押しすれば選択せずに詳細を見られる。
+// 長押し成立後のclickは抑止して、指を離したときに選択へ化けないようにする。
+const LONG_PRESS_MS = 450;
+function attachLongPressDetail(cardEl, card, owner) {
+  let timer = null, startX = 0, startY = 0;
+  const clear = () => { if (timer) { clearTimeout(timer); timer = null; } };
+  cardEl.addEventListener('pointerdown', (e) => {
+    if (e.button != null && e.button !== 0) return;
+    startX = e.clientX; startY = e.clientY;
+    clear();
+    timer = setTimeout(() => {
+      timer = null;
+      _dragAttackSuppressClickUntil = Date.now() + 500;
+      installDragAttackClickGuard();
+      showCardDetail(card, owner);
+    }, LONG_PRESS_MS);
+  });
+  cardEl.addEventListener('pointermove', (e) => {
+    if (Math.abs(e.clientX - startX) > 10 || Math.abs(e.clientY - startY) > 10) clear();
+  });
+  cardEl.addEventListener('pointerup', clear);
+  cardEl.addEventListener('pointercancel', clear);
+  cardEl.addEventListener('pointerleave', clear);
+  cardEl.addEventListener('contextmenu', (e) => e.preventDefault());
 }
 
 // ===== DRAG ATTACK（ドラッグで攻撃対象を選ぶ。タップ選択と併用） =====
@@ -319,9 +347,12 @@ function dragPlaySlotFromX(x, rect) {
   const s = Math.floor((x - rect.left) / rect.width * FIELD_SLOTS);
   return Math.max(0, Math.min(FIELD_SLOTS - 1, s));
 }
-// 'play'=対象なし（盤面へ落とす） / 'target'=単体対象 / 'multi'=複数対象（c82等）
+// 'play'=対象なし（盤面へ落とす） / 'place'=対象を取るユニット・陣地
+// （まず枠に配置し、離してから対象をタップで選ぶ） /
+// 'target'=単体対象スペル / 'multi'=複数対象（c82等）
 function dragPlayMode(card) {
   if (!needsTarget(card)) return 'play';
+  if (card.type === 'ユニット' || card.type === '陣地') return 'place';
   const chooseEff = getChooseEffect(card);
   if (chooseEff && (chooseEff.target.count || 1) > 1) return 'multi';
   return 'target';
@@ -341,9 +372,11 @@ function dragPlayStillPlayable(card) {
 function dragPlayCanStart(card) {
   return !!(G.isPlayerTurn && !G.gameOver && G.phase === 'main' && dragPlayStillPlayable(card));
 }
-// 離したときの判定: 'execute'=使用 / 'handoff'=複数対象の既存UIへ引き継ぎ / 'cancel'
+// 離したときの判定: 'execute'=使用 / 'place'=配置して対象選択へ /
+// 'handoff'=複数対象の既存UIへ引き継ぎ / 'cancel'
 function dragPlayCommitDecision(mode, inZone, hasHover, candidateCount) {
   if (mode === 'play') return inZone ? 'execute' : 'cancel';
+  if (mode === 'place') return inZone ? 'place' : 'cancel';
   if (!hasHover) return 'cancel';
   if (mode === 'multi') return candidateCount <= 1 ? 'execute' : 'handoff';
   return 'execute';
@@ -442,6 +475,8 @@ function startDragPlay(d, card, handIdx) {
     G.phase = 'multi-targeting';
     G.multiTargetStore = { card, handIdx, needed: chooseEff.target.count, selected: [] };
     setStatus(`対象へドラッグ（最大${chooseEff.target.count}体・${card.name}）`);
+  } else if (d.mode === 'place') {
+    setStatus(`「${card.name}」を置く枠へドラッグ`);
   } else {
     setStatus(`「${card.name}」を盤面へドラッグ`);
   }
@@ -458,7 +493,7 @@ function startDragPlay(d, card, handIdx) {
   const handEl = document.getElementById('player-hand');
   d.sourceEl = handEl && handEl.children[handIdx];
   if (d.sourceEl) d.sourceEl.classList.add('drag-play-source');
-  if (d.mode === 'play') {
+  if (d.mode === 'play' || d.mode === 'place') {
     ['player-field', 'enemy-field'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.classList.add('drag-drop-zone');
@@ -478,7 +513,7 @@ function updateDragPlay(e) {
   label.style.left = Math.max(80, Math.min(window.innerWidth - 80, e.clientX)) + 'px';
   label.style.top = (e.clientY - d.grabDY) + 'px';
 
-  if (d.mode === 'play') {
+  if (d.mode === 'play' || d.mode === 'place') {
     d.inZone = dragPlayInDropZone(e.clientX, e.clientY, dragPlayDropZoneRect());
     ['player-field', 'enemy-field'].forEach(id => {
       const el = document.getElementById(id);
@@ -496,7 +531,8 @@ function updateDragPlay(e) {
     }
     d.ghost.classList.toggle('ready', d.inZone);
     label.textContent = d.inZone
-      ? (d.slot !== undefined ? '離してこの枠に配置' : '離して使用')
+      ? (d.mode === 'place' ? '離して配置→対象選択'
+        : d.slot !== undefined ? '離してこの枠に配置' : '離して使用')
       : '盤面へドラッグ';
   } else {
     const hit = dragAttackHitTest(collectDragPlayCandidates(), e.clientX, e.clientY);
@@ -547,7 +583,7 @@ function onDragPlayMove(e) {
     startDragPlay(d, card, handIdx);
   }
   e.preventDefault();
-  const expectedPhase = d.mode === 'target' ? 'targeting' : d.mode === 'multi' ? 'multi-targeting' : 'main';
+  const expectedPhase = d.mode === 'target' ? 'targeting' : d.mode === 'multi' ? 'multi-targeting' : 'main'; // play/placeはmainのまま
   if (G.phase !== expectedPhase) { abortDragPlay(); return; }
   updateDragPlay(e);
 }
@@ -557,6 +593,44 @@ function abortDragPlay() {
   cleanupDragPlayVisuals(_dragPlay);
   removeDragPlayListeners();
   _dragPlay = null;
+}
+
+// 配置が決まったら対象選択へ入る（ドラッグ配置・タップの枠選択で共通）。
+// 実行自体は対象確定時にまとめて行うので、ルール・オンライン同期は従来どおり。
+// 対象選択中は置いた姿が枠に残る（renderFieldのpending-placement）。
+function enterTargetingAfterPlacement(card, handIdx, slot) {
+  const chooseEff = getChooseEffect(card);
+  if (chooseEff && (chooseEff.target.count || 1) > 1) {
+    const enemyUnits = G.enemy.field.filter(c => c.type === 'ユニット');
+    if (enemyUnits.length <= 1) {
+      executePlayCard(G.player, handIdx, null, slot);
+      return;
+    }
+    G.phase = 'multi-targeting';
+    G.multiTargetStore = { card, handIdx, needed: chooseEff.target.count, selected: [], slot };
+    updateTargetPrompt(card);
+    document.getElementById('ctrl-status').textContent =
+      `敵ユニットを最大${chooseEff.target.count}体選択（${card.name}）`;
+    setConfirmMultiVisible(true);
+    ['btn-confirm-multi', 'btn-confirm-multi-prompt'].forEach(id => {
+      const btn = document.getElementById(id);
+      if (btn) btn.onclick = () => confirmMultiTarget();
+    });
+    renderAll();
+  } else {
+    G.phase = 'targeting';
+    G.targetingMode = { card, handIdx, slot };
+    updateTargetPrompt(card);
+    renderAll();
+  }
+}
+
+// タップ経路: 確認バーのあと空き枠をタップして配置先を決める
+function choosePlacementSlot(slot) {
+  if (G.phase !== 'place-select' || !G.placeSelect) return;
+  const { card, handIdx } = G.placeSelect;
+  G.placeSelect = null;
+  enterTargetingAfterPlacement(card, handIdx, slot);
 }
 
 function finishDragPlay(commit) {
@@ -581,6 +655,10 @@ function finishDragPlay(commit) {
     // 既存のカード使用経路（AI戦・オンライン sendAction 含む）をそのまま使う
     executePlayCard(G.player, handIdx, d.mode === 'play' ? null : d.hoverTarget,
       d.mode === 'play' ? d.slot : undefined);
+  } else if (decision === 'place') {
+    // 枠に配置してから、対象をタップで選ぶ
+    document.getElementById('card-confirm-bar').classList.remove('active');
+    enterTargetingAfterPlacement(card, handIdx, d.slot);
   } else if (decision === 'handoff') {
     // 複数対象（c82等）：1体目をドラッグで選び、残りは既存の選択UIに引き継ぐ
     const store = G.multiTargetStore;
@@ -1070,8 +1148,37 @@ function renderField(elId, field, isPlayer) {
     }
 
     addTooltip(cardEl, card);
+    attachLongPressDetail(cardEl, card, isPlayer ? G.player : G.enemy);
     slotEls[card._slot].appendChild(cardEl);
   });
+
+  if (isPlayer) {
+    // タップ経路の枠選択：空き枠が光り、タップで配置先が決まる
+    if (G.phase === 'place-select' && G.placeSelect) {
+      slotEls.forEach((slotEl, s) => {
+        if (slotEl.children.length === 0) {
+          slotEl.classList.add('placeable');
+          slotEl.onclick = () => choosePlacementSlot(s);
+        }
+      });
+    }
+    // 配置して対象選択中：置いた姿を枠に残す（実行は対象確定時）
+    const pending = G.phase === 'targeting' ? G.targetingMode
+      : G.phase === 'multi-targeting' ? G.multiTargetStore : null;
+    if (pending && pending.card && Number.isInteger(pending.slot) &&
+        slotEls[pending.slot] && slotEls[pending.slot].children.length === 0) {
+      const ghost = document.createElement('div');
+      ghost.className = 'game-card pending-placement' +
+        (pending.card.type === '陣地' ? ' shrine' : '');
+      const typeIcon = pending.card.type === '陣地' ? '🏰' : '⚔️';
+      ghost.innerHTML =
+        `<div class="gc-art"><img src="card/${pending.card.id}.jpg" alt="${pending.card.name}" onerror="this.parentElement.innerHTML='<div style=\\'display:flex;align-items:center;justify-content:center;height:100%;font-size:1.4rem;\\'>${typeIcon}</div>'"></div>` +
+        (pending.card.type === 'ユニット'
+          ? `<div class="gc-stats"><span class="atk">${pending.card.atk}</span><span class="hp-stat">${pending.card.hp}</span></div>`
+          : '');
+      slotEls[pending.slot].appendChild(ghost);
+    }
+  }
 }
 
 function renderHand() {
@@ -1534,6 +1641,7 @@ document.addEventListener('DOMContentLoaded', () => {
     G.selectedCard = null;
     G.targetingMode = null;
     G.multiTargetStore = null;
+    G.placeSelect = null;
     clearTargetPrompt();
     document.getElementById('card-confirm-bar').classList.remove('active');
     renderAll();

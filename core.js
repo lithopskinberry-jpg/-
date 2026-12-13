@@ -783,7 +783,15 @@ function showCardConfirm(handIdx) {
     if (effectiveCost(card) > G.player.mana) return;
     if ((card.type === 'ユニット' || card.type === '陣地') && G.player.field.length >= 5) return;
     bar.classList.remove('active');
-    if (needsTarget(card)) {
+    if (needsTarget(card) && (card.type === 'ユニット' || card.type === '陣地')) {
+      // 対象を取る召喚・設置は、まず置く枠を選んでから対象をタップで選ぶ
+      G.phase = 'place-select';
+      G.placeSelect = {card, handIdx};
+      updateTargetPrompt(card);
+      document.getElementById('ctrl-status').textContent =
+        `置く枠を選んでください（${card.name}）`;
+      renderAll();
+    } else if (needsTarget(card)) {
       // 複数ターゲット選択モード（宣言 target.count > 1。c82ウィリー・ウィンキー）
       const chooseEff = getChooseEffect(card);
       if (chooseEff && (chooseEff.target.count || 1) > 1) {
@@ -822,6 +830,8 @@ function cancelCardSelection() {
   G.selectedCard = null;
   G.phase = 'main';
   G.multiTargetStore = null;
+  G.placeSelect = null;
+  G.targetingMode = null;
   setConfirmMultiVisible(false);
   document.getElementById('card-confirm-bar').classList.remove('active');
   clearTargetPrompt();
@@ -832,13 +842,13 @@ function cancelCardSelection() {
 // 複数ターゲット選択の「決定」処理（宣言 target.count > 1 のカード）
 function confirmMultiTarget() {
   if (!G.multiTargetStore) return;
-  const {card, handIdx, selected} = G.multiTargetStore;
+  const {card, handIdx, selected, slot} = G.multiTargetStore;
   // 選択済みターゲットをまとめてapplyBattlecryへ渡す
   G.multiTargetStore = null;
   G.phase = 'main';
   setConfirmMultiVisible(false);
   clearTargetPrompt();
-  executePlayCard(G.player, handIdx, {type:'multi', targets: selected});
+  executePlayCard(G.player, handIdx, {type:'multi', targets: selected}, slot);
 }
 
 function showAttackCancelBar(unitName) {
