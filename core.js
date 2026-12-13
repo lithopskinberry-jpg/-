@@ -1316,6 +1316,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
               currentAtk: x, currentHp: x, keyword: '', trigger: '', effect: '', aiRole: '',
               sleeping: true, hasAttacked: false // 仕様決定：他のトークンと同じく召喚酔いあり
             };
+            chimera._slot = targetUnit._slot; // 元の枠を引き継ぐ
             targetOwner.field.push(chimera);
             addLog(`${actorLabel(targetOwner)}の場に${x}/${x}キメラ召喚`, 'important');
           }
@@ -1435,6 +1436,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
             sleeping: false, hasAttacked: false, shieldBroken: false,
             tempBuffs: [], _isToken: true,
           };
+          pig._slot = targetUnit._slot; // 元の枠を引き継ぐ
           targetOwner.field.splice(idx, 1, pig);
           addLog(`「${targetUnit.name}」は${pig.atk}/${pig.hp}の豚に変えられた`, 'damage');
           logSuppressed = true;
@@ -1606,6 +1608,41 @@ function applyCounterIfAny(pl, card) {
   return true;
 }
 
+// ===== 盤面5枠固定 =====
+// 場の配列自体は従来どおり（詰める）だが、各カードが枠番号 _slot を持ち、
+// 表示は枠位置に固定する。場を離れても残りは移動せず、枠が空くだけなので
+// ダメージ数字が詰めてきたカードに重ならない。
+const FIELD_SLOTS = 5;
+function assignFieldSlot(pl, card, preferred) {
+  const used = new Set(pl.field
+    .filter(c => c !== card && Number.isInteger(c._slot))
+    .map(c => c._slot));
+  if (Number.isInteger(preferred) && preferred >= 0 && preferred < FIELD_SLOTS &&
+      !used.has(preferred)) {
+    card._slot = preferred;
+    return preferred;
+  }
+  for (let s = 0; s < FIELD_SLOTS; s++) {
+    if (!used.has(s)) { card._slot = s; return s; }
+  }
+  card._slot = pl.field.length % FIELD_SLOTS;
+  return card._slot;
+}
+// 枠番号なし・重複・範囲外を空き枠へ割り当て直す（描画前の安全網。
+// トークン生成や奪取など、どの経路で場に入っても枠が定まる）
+function ensureFieldSlots(pl) {
+  const seen = new Set();
+  pl.field.forEach(card => {
+    if (Number.isInteger(card._slot) && card._slot >= 0 && card._slot < FIELD_SLOTS &&
+        !seen.has(card._slot)) {
+      seen.add(card._slot);
+    } else {
+      card._slot = undefined;
+      seen.add(assignFieldSlot(pl, card));
+    }
+  });
+}
+
 // ログの主語。Guest操作を盤面反転して適用中はG.playerが相手側なので入れ替える
 // （そのまま出すとHost画面で「あなたが召喚」と逆に表示される）
 function actorLabel(pl) {
@@ -1644,11 +1681,12 @@ function buildOnlineAction(type, target, extra) {
   return actionObj;
 }
 
-function executePlayCard(pl, handIdx, target) {
+function executePlayCard(pl, handIdx, target, slot) {
   const card = pl.hand[handIdx];
   // オンラインGuest送信分は、実行で盤面が変わる前に対象indexを確定しておく
   // （対象が死亡して場から消えると、実行後ではindexが取れなくなるため）
-  const onlineAction = buildOnlineAction('play-card', target, { handIdx });
+  const onlineAction = buildOnlineAction('play-card', target,
+    Number.isInteger(slot) ? { handIdx, slot } : { handIdx });
   pl.mana -= effectiveCost(card);
   pl.hand.splice(handIdx, 1);
 
@@ -1666,6 +1704,7 @@ function executePlayCard(pl, handIdx, target) {
     const bc = createBoardCard(card);
     // 速攻: can attack immediately (no sleeping)
     if (bc.keyword.includes('速攻')) bc.sleeping = false;
+    assignFieldSlot(pl, bc, slot);
     pl.field.push(bc);
     addLog(`${actorLabel(pl)}が「${card.name}」を召喚`, 'important');
     onCardEnterField(pl, bc);
@@ -1683,6 +1722,7 @@ function executePlayCard(pl, handIdx, target) {
     if (applyCounterIfAny(pl, card)) return;
 
     const bc = {...card, uid: Math.random()};
+    assignFieldSlot(pl, bc, slot);
     pl.field.push(bc);
     addLog(`${actorLabel(pl)}が「${card.name}」を設置`, 'important');
     applyShrineEffect(pl, bc, card, isPlayer);
@@ -1737,7 +1777,7 @@ function executePlayCard(pl, handIdx, target) {
     const isOppSpell = !isPlayer || !!G._applyingGuestAction;
     // スペルのダメージ・回復数字用に、解決前のHPと座標を捕捉する
     const spellSnap = G._applyingGuestAction ? null : captureSpellSnapshot(card);
-    animSpellCutin(card, isOppSpell ? 1500 : 700);
+    animSpellCutin(card, isOppSpell ? 2100 : 700);
     applySpell(pl, card, target, isPlayer);
 
     // 自スペル使用時リスナーを発火（ホムンクルス等）
@@ -1747,7 +1787,7 @@ function executePlayCard(pl, handIdx, target) {
     [...oppPl.oppSpellListeners].forEach(l => l.fn(pl));
 
     // 差分は今確定させ、表示はカットインが引く頃に遅らせる
-    if (spellSnap) showSpellNumberPopups(spellSnap, isOppSpell ? 1350 : 650);
+    if (spellSnap) showSpellNumberPopups(spellSnap, isOppSpell ? 1950 : 650);
   }
 
   G.targetingMode = null;
@@ -1800,6 +1840,7 @@ function spawnToken(pl, tpl) {
   bc._isToken = true;
   if (tpl.keyword && tpl.keyword.includes('速攻')) bc.sleeping = false;
   bc._owner = pl;
+  assignFieldSlot(pl, bc);
   pl.field.push(bc);
   onCardEnterField(pl, bc);
 }

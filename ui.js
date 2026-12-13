@@ -150,11 +150,12 @@ function collectDragAttackCandidates() {
   const list = [];
   const ef = document.getElementById('enemy-field');
   if (ef) {
-    [...ef.children].forEach((el, i) => {
-      const card = G.enemy.field[i];
-      if (card && el.classList.contains('targetable')) {
-        list.push({ el, rect: el.getBoundingClientRect(), target: { type: 'unit', card } });
-      }
+    // 盤面は5枠固定：childrenは枠で、中のカードをuidで引く
+    [...ef.children].forEach(slotEl => {
+      const el = slotEl.children && slotEl.children[0];
+      if (!el || !el.classList.contains('targetable')) return;
+      const card = G.enemy.field.find(c => String(c.uid) === el.dataset.uid);
+      if (card) list.push({ el, rect: el.getBoundingClientRect(), target: { type: 'unit', card } });
     });
   }
   const ep = document.getElementById('enemy-portrait');
@@ -174,7 +175,8 @@ function updateDragAttack(e) {
   // 攻撃元ユニットの中心（再描画後の要素から毎回測る）
   let origin = { x: d.startX, y: d.startY };
   const pf = document.getElementById('player-field');
-  const atkEl = pf && pf.children[idx];
+  const atkSlot = pf && pf.children[attacker._slot];
+  const atkEl = atkSlot && atkSlot.children[0];
   if (atkEl) origin = dragAttackRectCenter(atkEl.getBoundingClientRect());
 
   const svg = ensureDragAttackOverlay();
@@ -311,6 +313,12 @@ function dragPlayIsUpDrag(dx, dy) {
 function dragPlayInDropZone(x, y, rect) {
   return !!rect && x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
 }
+// ドラッグの横位置から配置枠（0〜4）を決める。盤面5枠固定
+function dragPlaySlotFromX(x, rect) {
+  if (!rect || !rect.width) return 0;
+  const s = Math.floor((x - rect.left) / rect.width * FIELD_SLOTS);
+  return Math.max(0, Math.min(FIELD_SLOTS - 1, s));
+}
 // 'play'=対象なし（盤面へ落とす） / 'target'=単体対象 / 'multi'=複数対象（c82等）
 function dragPlayMode(card) {
   if (!needsTarget(card)) return 'play';
@@ -403,11 +411,12 @@ function collectDragPlayCandidates() {
   [['player-field', G.player, true], ['enemy-field', G.enemy, false]].forEach(([elId, pl, isAlly]) => {
     const fieldEl = document.getElementById(elId);
     if (!fieldEl) return;
-    [...fieldEl.children].forEach((el, i) => {
-      const card = pl.field[i];
-      if (card && el.classList.contains('targetable')) {
-        list.push({ el, rect: el.getBoundingClientRect(), target: { type: 'unit', card, isAlly } });
-      }
+    // 盤面は5枠固定：childrenは枠で、中のカードをuidで引く
+    [...fieldEl.children].forEach(slotEl => {
+      const el = slotEl.children && slotEl.children[0];
+      if (!el || !el.classList.contains('targetable')) return;
+      const card = pl.field.find(c => String(c.uid) === el.dataset.uid);
+      if (card) list.push({ el, rect: el.getBoundingClientRect(), target: { type: 'unit', card, isAlly } });
     });
   });
   [['enemy-portrait', 'enemy'], ['player-portrait', 'player']].forEach(([elId, owner]) => {
@@ -475,8 +484,20 @@ function updateDragPlay(e) {
       const el = document.getElementById(id);
       if (el) el.classList.toggle('drag-drop-ready', d.inZone);
     });
+    // ユニット・陣地は横位置の枠に配置する（埋まっていれば空き枠へ回避）
+    const dragCard = G.player.hand[dragPlayHandIdx(d)];
+    const pf = document.getElementById('player-field');
+    if (dragCard && (dragCard.type === 'ユニット' || dragCard.type === '陣地') && pf) {
+      d.slot = dragPlaySlotFromX(e.clientX, pf.getBoundingClientRect());
+      [...pf.children].forEach((slotEl, s) =>
+        slotEl.classList.toggle('drag-slot-hover', d.inZone && s === d.slot));
+    } else {
+      d.slot = undefined;
+    }
     d.ghost.classList.toggle('ready', d.inZone);
-    label.textContent = d.inZone ? '離して召喚・使用' : '盤面へドラッグ';
+    label.textContent = d.inZone
+      ? (d.slot !== undefined ? '離してこの枠に配置' : '離して使用')
+      : '盤面へドラッグ';
   } else {
     const hit = dragAttackHitTest(collectDragPlayCandidates(), e.clientX, e.clientY);
     const hitEl = hit ? hit.el : null;
@@ -500,7 +521,10 @@ function cleanupDragPlayVisuals(d) {
   if (d.hoverEl) d.hoverEl.classList.remove('drag-hover');
   ['player-field', 'enemy-field'].forEach(id => {
     const el = document.getElementById(id);
-    if (el) { el.classList.remove('drag-drop-zone'); el.classList.remove('drag-drop-ready'); }
+    if (el) {
+      el.classList.remove('drag-drop-zone'); el.classList.remove('drag-drop-ready');
+      [...el.children].forEach(slotEl => slotEl.classList.remove('drag-slot-hover'));
+    }
   });
   const label = document.getElementById('drag-play-label');
   if (label) label.style.display = 'none';
@@ -555,7 +579,8 @@ function finishDragPlay(commit) {
   if (decision === 'execute') {
     document.getElementById('card-confirm-bar').classList.remove('active');
     // 既存のカード使用経路（AI戦・オンライン sendAction 含む）をそのまま使う
-    executePlayCard(G.player, handIdx, d.mode === 'play' ? null : d.hoverTarget);
+    executePlayCard(G.player, handIdx, d.mode === 'play' ? null : d.hoverTarget,
+      d.mode === 'play' ? d.slot : undefined);
   } else if (decision === 'handoff') {
     // 複数対象（c82等）：1体目をドラッグで選び、残りは既存の選択UIに引き継ぐ
     const store = G.multiTargetStore;
@@ -677,9 +702,21 @@ function presentationShowTurnBanner(isPlayerTurn) {
 function presentationCaptureField(elId, field) {
   const map = new Map();
   const el = document.getElementById(elId);
-  field.forEach((card, i) => {
+  field.forEach(card => {
     if (card.uid == null) return;
-    const cardEl = el && el.children ? el.children[i] : null;
+    // 盤面は5枠固定：枠の中のカードを取る（枠番号が無ければuidで探す）
+    let cardEl = null;
+    if (el && el.children) {
+      const slotEl = el.children[card._slot];
+      cardEl = slotEl && slotEl.children ? slotEl.children[0] : null;
+      if (!cardEl || String(card.uid) !== cardEl.dataset.uid) {
+        cardEl = null;
+        [...el.children].forEach(s => {
+          const c = s.children && s.children[0];
+          if (c && String(card.uid) === c.dataset.uid) cardEl = c;
+        });
+      }
+    }
     map.set(card.uid, {
       el: cardEl || null,
       rect: cardEl && typeof captureElRect === 'function' ? captureElRect(cardEl) : null,
@@ -889,6 +926,18 @@ function renderField(elId, field, isPlayer) {
   const el = document.getElementById(elId);
   el.innerHTML = '';
 
+  // 盤面5枠固定：空き枠も枠として描き、カードは自分の枠に入る。
+  // 場を離れても残りは詰めず、枠が空くだけ
+  ensureFieldSlots(isPlayer ? G.player : G.enemy);
+  const slotEls = [];
+  for (let s = 0; s < FIELD_SLOTS; s++) {
+    const slotEl = document.createElement('div');
+    slotEl.className = 'field-slot';
+    slotEl.dataset.slot = s;
+    el.appendChild(slotEl);
+    slotEls.push(slotEl);
+  }
+
   const inAttackSelect = G.isPlayerTurn && G.phase === 'attack-select';
   const inTargeting = G.isPlayerTurn && (G.phase === 'targeting' || G.phase === 'hero-targeting');
   const inMultiTargeting = G.isPlayerTurn && G.phase === 'multi-targeting';
@@ -1021,7 +1070,7 @@ function renderField(elId, field, isPlayer) {
     }
 
     addTooltip(cardEl, card);
-    el.appendChild(cardEl);
+    slotEls[card._slot].appendChild(cardEl);
   });
 }
 

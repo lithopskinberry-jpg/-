@@ -2,10 +2,10 @@
 // AI思考ロジック（Easy=やさしい / Normal=ふつう / Hard=つよい）
 
 // ===== AI =====
-// カードプレイ後の次の行動までの間隔。スペルはカットイン（1500ms）を
+// カードプレイ後の次の行動までの間隔。スペルはカットイン（2100ms）を
 // 見せ切ってから次へ進む（何を使ったか分かるように）
 function aiPlayDelay(card) {
-  return card.type === 'スペル' ? 1700 : 400;
+  return card.type === 'スペル' ? 2300 : 400;
 }
 
 function aiTurn() {

@@ -84,6 +84,7 @@ function serializeState(G) {
       shieldBroken: !!c.shieldBroken,
       isToken: !!(c._isToken || c.isToken ||
         (typeof c.id === 'string' && c.id.startsWith('tok_'))),
+      slot: c._slot, // 盤面5枠の位置（両画面で配置を揃える）
     };
   }
 
@@ -128,6 +129,7 @@ function deserializeState(snap) {
   // キメラ（tok_c78）は可変コストが保存済みなので触らない
   function restoreCard(c) {
     const card = { ...c };
+    if (Number.isInteger(card.slot)) card._slot = card.slot;
     const isTok = card.isToken || (typeof card.id === 'string' && card.id.startsWith('tok_'));
     if (isTok && !card.cost) {
       if (typeof TOKEN_COSTS !== 'undefined' && TOKEN_COSTS[card.id] !== undefined) {
@@ -411,11 +413,11 @@ async function applyGuestAction(type, payload) {
 
   switch (type) {
     case 'play-card': {
-      const { handIdx, targetType, targetSide, targetIdx, targetIdxs } = payload;
+      const { handIdx, targetType, targetSide, targetIdx, targetIdxs, slot } = payload;
       withGuestPerspective(() => {
         // 対象解決は盤面反転の中で行う（targetSide:'player' はGuestの場）
         const target = resolveTarget(targetType, targetSide, targetIdx, targetIdxs, true);
-        executePlayCard(G.player, handIdx, target);
+        executePlayCard(G.player, handIdx, target, slot);
       });
       break;
     }
