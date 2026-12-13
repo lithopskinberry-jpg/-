@@ -766,6 +766,9 @@
     50%     { box-shadow: 0 0 16px rgba(231,76,60,0.9); }
   }
   .game-card.exhausted { opacity: 0.55; filter: grayscale(0.4); }
+  /* 対象選択中、対象にできないカードは消さずに薄く残す */
+  .game-card.not-targetable { opacity: 0.42; filter: grayscale(0.7) brightness(0.8); }
+  .portrait.not-targetable { opacity: 0.45; filter: grayscale(0.7); }
   /* ドラッグ攻撃 */
   .game-card.drag-attacker { touch-action: none; -webkit-user-select: none; user-select: none; }
   .game-card.drag-attacker img { -webkit-user-drag: none; pointer-events: none; }
@@ -1426,7 +1429,7 @@
         <div class="mode-desc">ルームを作成して友人と対戦しよう。</div>
       </div>
     </button>
-    <div style="text-align:center;font-size:0.7rem;color:rgba(0,0,0,0.45);">Ver. 2026.12.13c</div>
+    <div style="text-align:center;font-size:0.7rem;color:rgba(0,0,0,0.45);">Ver. 2026.12.13d</div>
   </div>
 </div>
 

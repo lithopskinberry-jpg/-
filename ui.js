@@ -866,6 +866,12 @@ function renderAll() {
     }
   }
 
+  // 対象選択中、対象にできない側の肖像は薄く表示する
+  const inSelectPhase = G.isPlayerTurn &&
+    (G.phase === 'attack-select' || G.phase === 'hero-targeting' || G.phase === 'targeting');
+  [pPortrait, ePortrait].forEach(p =>
+    p.classList.toggle('not-targetable', inSelectPhase && !p.classList.contains('targetable')));
+
   ePortrait.onclick = () => {
     if (G.phase === 'attack-select') onClickTarget({type:'face'});
     else if (G.phase === 'hero-targeting' && (G.player.sigil || selectedSigil).id === 'burn') onClickTarget({type:'face'});
@@ -965,6 +971,15 @@ function renderField(elId, field, isPlayer) {
           }
         }
       }
+    }
+
+    // 対象選択中、対象にできないカードは消さずに薄く表示する
+    // （選択中の攻撃者と、ドラッグで攻撃し直せる自ユニットは薄くしない）
+    if ((inAttackSelect || inTargeting || inMultiTargeting) &&
+        !cardEl.classList.contains('targetable') &&
+        !cardEl.classList.contains('selected') &&
+        !(isPlayer && dragAttackCanStart(card))) {
+      cardEl.classList.add('not-targetable');
     }
 
     // ドラッグ攻撃（タップ選択と併用。攻撃可能な自ユニットのみ）

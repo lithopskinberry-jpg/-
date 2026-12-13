@@ -2353,9 +2353,9 @@ function showSearchModal(effect, sourceName) {
     modal.id = 'modal-search';
     modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.75);display:flex;align-items:center;justify-content:center;z-index:9999;';
     modal.innerHTML = `
-      <div style="background:#1a1a2e;border:2px solid #a855f7;border-radius:12px;padding:1.5rem;max-width:460px;width:92%;max-height:86vh;overflow-y:auto;text-align:center;">
-        <div id="search-modal-title" style="font-size:1.1rem;color:#e2b4ff;margin-bottom:1rem;font-weight:bold;"></div>
-        <div id="search-list" style="display:flex;flex-wrap:wrap;gap:0.6rem;justify-content:center;margin-bottom:0.5rem;"></div>
+      <div style="background:#1a1a2e;border:2px solid #a855f7;border-radius:12px;padding:1rem 0.7rem;max-width:560px;width:94%;max-height:88vh;overflow-y:auto;text-align:center;">
+        <div id="search-modal-title" style="font-size:1.1rem;color:#e2b4ff;margin-bottom:0.8rem;font-weight:bold;"></div>
+        <div id="search-list" style="display:flex;flex-wrap:wrap;gap:0.55rem;justify-content:center;align-items:flex-start;margin-bottom:0.5rem;"></div>
       </div>`;
     document.body.appendChild(modal);
   }
@@ -2375,12 +2375,25 @@ function showSearchModal(effect, sourceName) {
   [...grouped.values()]
     .sort((a, b) => a.card.cost - b.card.cost || a.card.name.localeCompare(b.card.name, 'ja'))
     .forEach(({card, count}) => {
+      // 手札のように画像タイルを横並びで表示し、タップで選択する
       const btn = document.createElement('button');
-      btn.style.cssText = 'background:#2d2d4e;border:2px solid #555;border-radius:8px;padding:0.6rem 0.8rem;color:#fff;cursor:pointer;min-width:120px;font-size:0.85rem;text-align:left;';
-      const kw = card.keyword ? `<div style="font-size:0.72rem;color:#e2b4ff">${card.keyword}</div>` : '';
-      const eff = card.effect ? `<div style="font-size:0.72rem;color:#aaa;margin-top:2px">${card.effect}</div>` : '';
-      btn.innerHTML = `<div style="font-weight:bold">${card.cost}マナ ${card.name}${count > 1 ? ` ×${count}` : ''}</div>` +
-        `<div style="font-size:0.8rem;color:#ccc">${card.atk}/${card.hp}</div>${kw}${eff}`;
+      btn.style.cssText = 'background:#2d2d4e;border:2px solid #555;border-radius:8px;padding:0;color:#fff;cursor:pointer;width:108px;font-size:0.8rem;text-align:center;overflow:hidden;flex-shrink:0;';
+      const kw = card.keyword ? `<div style="font-size:0.68rem;color:#e2b4ff;padding:0 4px">${card.keyword}</div>` : '';
+      const eff = card.effect ? `<div style="font-size:0.68rem;color:#aaa;padding:2px 5px 6px;line-height:1.35;text-align:left">${card.effect}</div>` : '';
+      const countBadge = count > 1
+        ? `<span style="position:absolute;top:3px;left:3px;background:rgba(0,0,0,0.72);color:#ffd76a;border-radius:999px;padding:0 6px;font-size:0.72rem;font-weight:bold">×${count}</span>`
+        : '';
+      btn.innerHTML =
+        `<div style="position:relative;line-height:0">` +
+          `<img class="search-card-img" src="card/${card.id}.jpg" alt="${card.name}" ` +
+            `style="width:100%;aspect-ratio:1/1;object-fit:cover;display:block" ` +
+            `onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">` +
+          `<div style="display:none;width:100%;aspect-ratio:1/1;align-items:center;justify-content:center;font-size:2rem;background:#23233d">⚔️</div>` +
+          countBadge +
+          `<span style="position:absolute;top:3px;right:3px;background:var(--accent,#4a6cf7);color:#fff;border-radius:50%;width:20px;height:20px;line-height:20px;font-size:0.75rem;font-weight:bold">${card.cost}</span>` +
+        `</div>` +
+        `<div style="font-weight:bold;padding:4px 4px 0;line-height:1.3">${card.name}</div>` +
+        `<div style="font-size:0.78rem;color:#ccc">${card.atk}/${card.hp}</div>${kw}${eff}`;
       btn.onclick = () => completeSearchChoice(card.id);
       list.appendChild(btn);
     });
