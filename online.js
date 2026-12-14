@@ -12,7 +12,11 @@ const firebaseConfig = {
   appId: "1:703927927532:web:af9c273d1064e9b5b4dbc9"
 };
 
-firebase.initializeApp(firebaseConfig);
+// オフライン時はFirebaseのスクリプト自体が読み込めない。
+// その場合でもOnline状態だけは定義して、AI戦などオフラインで遊べるようにする
+// （ここで落ちるとOnline未定義になり、ゲーム全体が起動しなくなる）
+const FIREBASE_AVAILABLE = typeof firebase !== 'undefined';
+if (FIREBASE_AVAILABLE) firebase.initializeApp(firebaseConfig);
 
 // Firebase Realtime Database を使ったオンライン対戦
 // Host Authoritative / Guest Replay アーキテクチャ
@@ -42,6 +46,9 @@ const Online = {
 // Firebase 匿名ログイン
 // ========================================================
 async function firebaseSignIn() {
+  if (!FIREBASE_AVAILABLE) {
+    throw new Error('オフラインのためオンライン対戦は使えません');
+  }
   try {
     const result = await firebase.auth().signInAnonymously();
     Online.myUid = result.user.uid;

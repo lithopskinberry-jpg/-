@@ -2,7 +2,7 @@
 // 開くたびに最新版を取りに行き、オフライン時はキャッシュで起動する。
 // そのため、更新のたびにキャッシュ名を上げる必要は基本的にない
 // （キャッシュの掃除をしたいときだけ上げる）。
-const CACHE_NAME = 'dcg-v9';
+const CACHE_NAME = 'dcg-v10';
 
 // ネットワーク優先にするファイル（更新がすぐ反映されてほしいもの）
 const NETWORK_FIRST = [
@@ -27,13 +27,21 @@ const ICONS = [
 // カード画像 c1〜c120（存在しないものは無視）
 const CARD_IMAGES = Array.from({length: 120}, (_, i) => `./card/c${i + 1}.jpg`);
 
+// トークン画像とタイトル絵（オフラインでも欠けないように事前キャッシュ）
+const TOKEN_IMAGES = [
+  'tok_c7', 'tok_c9', 'tok_c16', 'tok_c43',
+  'tok_c46_1', 'tok_c46_2', 'tok_c46_3',
+  'tok_c51', 'tok_c78', 'tok_c94', 'tok_c102', 'tok_mid',
+].map(id => `./card/${id}.jpg`);
+const EXTRA_IMAGES = ['./title.jpg'];
+
 // インストール時：HTMLは確実に、JS・アイコン・画像は失敗を無視してキャッシュ
 self.addEventListener('install', event => {
   event.waitUntil(
     caches.open(CACHE_NAME).then(async cache => {
       await cache.add('./dcg.html');
       await Promise.allSettled(
-        [...NETWORK_FIRST, ...ICONS, ...CARD_IMAGES].map(url =>
+        [...NETWORK_FIRST, ...ICONS, ...CARD_IMAGES, ...TOKEN_IMAGES, ...EXTRA_IMAGES].map(url =>
           fetch(url).then(res => {
             if (res.ok) return cache.put(url, res);
           }).catch(() => {})
