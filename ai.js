@@ -232,6 +232,47 @@ function getDeclaredAITarget(card, ai, player, difficulty) {
       const oppPow = enemyUnits.reduce((s, u) => s + u.currentAtk + u.currentHp, 0);
       return oppPow > myPow ? {type: 'face'} : null;
     }
+    case 'bounceAllEasyOrNull': {
+      // c108大洪水（やさしい）：相手の盤面が自分以上に強く、敵が2体以上いるとき使う
+      const myPow = allyUnits.reduce((s, u) => s + u.currentAtk + u.currentHp, 0);
+      const oppPow = enemyUnits.reduce((s, u) => s + u.currentAtk + u.currentHp, 0);
+      return (enemyUnits.length >= 2 && oppPow >= myPow) ? {type: 'face'} : null;
+    }
+    case 'bounceAllOrNull': {
+      // c108大洪水（ふつう/つよい）：バウンスは破壊より弱い除去として評価する。
+      // 敵を戻す価値（盤面価値の一部＋コスト分、バーン分は実質除去として高く）
+      // から、自分の盤面を失う損（登場時効果の再利用・傷んだ大型の回収は差し引き）
+      // を引いて、十分プラスなら使う。自分の盤面が圧倒的に有利なら温存する。
+      const hasBarrier = (u) => u.keyword?.includes('障壁') && !u.shieldBroken;
+      const enemyBack = enemyUnits.filter(u => !hasBarrier(u));
+      const allyBack = allyUnits.filter(u => !hasBarrier(u));
+      if (enemyBack.length === 0 && allyBack.length === 0) return null;
+      // 相手側：戻るユニットの価値。手札上限でバーンされる分は除去として加点
+      let gain = 0;
+      enemyBack.forEach((u, i) => {
+        const burns = player.hand.length + i >= 7;
+        gain += aiUnitValue(u, player) * (burns ? 0.9 : 0.45) + u.cost * 0.4;
+        if (u.trigger && u.trigger.includes('死亡時')) gain += 1.5; // 死亡時を踏まない
+        if (isTokenCard(u) && !burns) gain -= 1.0; // トークンは安く出し直される
+      });
+      gain += enemyUnits.filter(hasBarrier).length * 1.0; // 敵の障壁剥離
+      // 自分側：盤面を失う損。再利用価値のあるユニットは損が小さい
+      let loss = 0;
+      allyBack.forEach((u, i) => {
+        const burns = ai.hand.length + i >= 7;
+        let l = aiUnitValue(u, ai) * (burns ? 0.9 : 0.45) + u.cost * 0.4;
+        if (!burns && u.trigger && u.trigger.includes('登場時')) l -= 2.0 + u.cost * 0.3;
+        if (!burns && u.currentHp <= Math.max(1, Math.floor(u.hp / 2)) && u.cost >= 4) l -= 1.5;
+        if (!burns && (u.sleeping || u.effect === '【無効化済み】')) l -= 1.0;
+        loss += Math.max(0, l);
+      });
+      loss += allyUnits.filter(hasBarrier).length * 1.0; // 自分の障壁剥離
+      const myPow = allyUnits.reduce((s, u) => s + u.currentAtk + u.currentHp, 0);
+      const oppPow = enemyUnits.reduce((s, u) => s + u.currentAtk + u.currentHp, 0);
+      // 自分の盤面が圧倒的に有利なら、仕切り直しは損なので温存
+      if (myPow >= oppPow + 10 && gain - loss < 8) return null;
+      return (gain - loss >= 4.0) ? {type: 'face'} : null;
+    }
     case 'shieldedOrHighestAtkEnemyOrNull': {
       // c80アヌビスの天秤：障壁持ちを優先、なければ最高ATK
       const shielded = enemyUnits.filter(c => c.keyword && c.keyword.includes('障壁') && !c.shieldBroken)
@@ -537,6 +578,11 @@ function aiCardValue(card, ai, player) {
     // 風袋の開放：戻す価値のある対象がいなければ温存寄りにする
     const hasTarget = getDeclaredAITarget(card, ai, player, 'normal') !== null;
     val += hasTarget ? 2 : -8;
+  }
+  if (playKind === 'bounceAll') {
+    // 大洪水：使う価値のある盤面でなければ温存寄りにする
+    const worthUsing = getDeclaredAITarget(card, ai, player, 'normal') !== null;
+    val += worthUsing ? 2 : -8;
   }
   if (playKind === 'search') {
     const eff = getSearchEffect(card);

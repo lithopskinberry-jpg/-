@@ -1450,6 +1450,30 @@ function applyDeclaredEffect(pl, source, effect, target) {
         }
         break;
       }
+      case 'bounceAll': {
+        // c108大洪水：全てのユニットを持ち主の手札に戻す（c52ラグナロクの対）。
+        // 陣地は残る。障壁持ちは味方・敵とも無効化されて場に残り、障壁だけ剥がれる。
+        // 死亡時効果は発動しない。トークンも戻って設定コストで再召喚できる。
+        // 戻す順序は「使用者側のユニット→相手側のユニット」、各陣営内は場の並び順
+        // （手札上限でバーンされる対象が決定的になる。2026-12-15決定）。
+        [pl, opp].forEach(ownerPl => {
+          const units = ownerPl.field.filter(c => c.type === 'ユニット');
+          units.forEach(unit => {
+            if (checkShield(unit)) return; // 障壁で無効化、場に残る
+            onCardLeaveField(ownerPl, unit.uid);
+            ownerPl.field = ownerPl.field.filter(c => c !== unit);
+            const handCard = makeBouncedHandCard(unit);
+            if (ownerPl.hand.length >= 7) {
+              addLog(`「${unit.name}」は手札に戻ろうとしたが、手札上限のためバーンされた`, 'damage');
+            } else {
+              ownerPl.hand.push(handCard);
+              addLog(`「${unit.name}」を所有者の手札に戻した`, 'damage');
+            }
+          });
+        });
+        renderAll();
+        break;
+      }
       case 'drawThenDiscard': {
         // c62ジャーンの書：2ドローして1枚捨てる（プレイヤーは選択UI、AIは自動）
         for (let i = 0; i < (effect.amount || 2); i++) drawCard(pl);
