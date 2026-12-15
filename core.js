@@ -1419,8 +1419,10 @@ function applyDeclaredEffect(pl, source, effect, target) {
         break;
       }
       case 'bounce': {
-        // c106カリュブディス：敵ユニット一体を所有者の手札に戻す。
-        // 障壁で無効化。死亡時効果は発動しない。盤面状態はリセットされ、
+        // c106カリュブディス（敵）／c107風袋の開放（味方・敵どちらでも）：
+        // ユニット一体を持ち主の手札に戻す。障壁で無効化され障壁も剥がれる
+        // （味方の障壁持ちを対象にした場合も同じ。2026-12-15決定）。
+        // 死亡時効果は発動しない。盤面状態はリセットされ、
         // トークンも手札に戻って設定コストで再召喚できる。
         // 所有者の手札が上限（7枚）なら、既存の手札追加処理に合わせてバーンされる。
         if (tgt && tgt.type === 'unit') {
@@ -1844,6 +1846,21 @@ function executePlayCard(pl, handIdx, target, slot) {
       G.targetingMode = null;
       clearTargetPrompt();
       addLog(`「${card.name}」：対象を選択してください`, null);
+      renderAll();
+      return;
+    }
+
+    // 宣言の side/zone に合わない対象（陣地への風袋の開放など、細工ペイロード含む）は
+    // キャンセル・返金する
+    if (declaredChoose && target && target.card &&
+        resolveDeclaredTargets(pl, card, declaredChoose, target).length === 0) {
+      pl.mana += effectiveCost(card);
+      pl.hand.splice(handIdx, 0, card);
+      G.phase = 'main';
+      G.selectedCard = null;
+      G.targetingMode = null;
+      clearTargetPrompt();
+      addLog(`「${card.name}」：その対象には使えません`, null);
       renderAll();
       return;
     }

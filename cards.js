@@ -105,6 +105,7 @@ const ALL_CARDS = [
   {id:'c104', cost:3, name:'パンドラの箱', type:'スペル', atk:0, hp:0, keyword:'', trigger:'', effect:'デッキからコスト5以上のユニット1枚を選んで手札に加える。デッキをシャッフルする', aiRole:'', effects:[{trigger:'play',kind:'search',filter:{type:'ユニット',minCost:5},ai:{easy:'searchOrNull',normal:'searchOrNull',hard:'searchOrNull'}}]},
   {id:'c105', cost:4, name:'バンシー', type:'ユニット', atk:2, hp:4, keyword:'', trigger:'死亡時', effect:'死亡時、ランダムな敵ユニット一体を相手の次のターン終了時まで睡眠にする', aiRole:'', effects:[{trigger:'deathrattle',kind:'sleep',sleepUntil:'nextOwnerTurnEnd',target:{side:'enemy',zone:'unit',select:'random'},log:'バンシーの泣き声：「{target}」が相手の次のターン終了時まで睡眠状態になった',logClass:'damage'}]},
   {id:'c106', cost:8, name:'カリュブディス', type:'ユニット', atk:5, hp:5, keyword:'', trigger:'登場時', effect:'登場時、敵ユニット一体を所有者の手札に戻す', aiRole:'', effects:[{trigger:'battlecry',kind:'bounce',target:{side:'enemy',zone:'unit',select:'choose',count:1,skipIfNoCandidate:true},ai:{easy:'bounceHighestAtk',normal:'bounceBest',hard:'bounceBest'}}]},
+  {id:'c107', cost:4, name:'風袋の開放', type:'スペル', atk:0, hp:0, keyword:'', trigger:'', effect:'ユニット一体を持ち主の手札に戻す', aiRole:'', effects:[{trigger:'play',kind:'bounce',target:{side:'any',zone:'unit',select:'choose',count:1,requireCandidate:true},ai:{easy:'bounceSpellEasyOrNull',normal:'bounceSpellOrNull',hard:'bounceSpellOrNull'}}]},
 ];
 
 // トークンコスト（将来バウンスで手札に戻したときの出し直しコスト）。

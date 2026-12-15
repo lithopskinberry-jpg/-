@@ -249,6 +249,49 @@ function getDeclaredAITarget(card, ai, player, difficulty) {
         .sort((a, b) => (b.currentHp - b.currentAtk) - (a.currentHp - a.currentAtk))[0];
       return t ? {type: 'unit', card: t} : null;
     }
+    case 'bounceSpellEasyOrNull': {
+      // c107風袋の開放（やさしい）：障壁持ちは無効化されるだけなので避け、
+      // 最高ATKの敵を素直に戻す。敵がいなければ温存する
+      const t = enemyUnits
+        .filter(u => !(u.keyword?.includes('障壁') && !u.shieldBroken))
+        .sort((a, b) => b.currentAtk - a.currentAtk)[0];
+      return t ? {type: 'unit', card: t} : null;
+    }
+    case 'bounceSpellOrNull': {
+      // c107風袋の開放（ふつう/つよい）：敵の大型・バフ済み・死亡時効果持ちを
+      // 戻すか、自分の傷んだ大型や登場時効果持ちを戻して再利用する。
+      // 障壁持ちは味方・敵とも無効化＋剥離になるだけなので対象にしない。
+      // どちらも価値が低ければ温存する
+      const noBarrier = (u) => !(u.keyword?.includes('障壁') && !u.shieldBroken);
+      const enemyScore = (u) => aiUnitValue(u, player) + u.cost * 0.8
+        + (u.trigger && u.trigger.includes('死亡時') ? 2.5 : 0)
+        + Math.max(0, (u.currentAtk + u.currentHp) - (u.atk + u.hp)) * 0.5
+        - (isTokenCard(u) ? 2.0 : 0)
+        + (player.hand.length >= 7 ? 2.0 : 0); // 手札上限なら実質除去
+      const allyScore = (u) => {
+        let s = 0;
+        if (u.trigger && u.trigger.includes('登場時')) s += 3.0 + u.cost * 0.5;
+        if (u.currentHp <= Math.max(1, Math.floor(u.hp / 2)) && u.cost >= 4) s += 3.0;
+        if (u.sleeping || u.effect === '【無効化済み】') s += 2.0;
+        if (isTokenCard(u)) s -= 2.0;
+        if (ai.hand.length >= 6) s -= 2.0; // 戻すと手札を圧迫する
+        return s;
+      };
+      const bestEnemy = enemyUnits.filter(noBarrier)
+        .sort((a, b) => enemyScore(b) - enemyScore(a))[0];
+      const bestAlly = allyUnits.filter(noBarrier)
+        .sort((a, b) => allyScore(b) - allyScore(a))[0];
+      const eScore = bestEnemy ? enemyScore(bestEnemy) : -Infinity;
+      const aScore = bestAlly ? allyScore(bestAlly) : -Infinity;
+      const enemyWorth = bestEnemy && (eScore >= 7.5 || bestEnemy.cost >= 5 ||
+        (bestEnemy.trigger && bestEnemy.trigger.includes('死亡時')));
+      const allyWorth = bestAlly && aScore >= 5.0;
+      if (enemyWorth && (!allyWorth || eScore >= aScore + 2.0)) {
+        return {type: 'unit', card: bestEnemy};
+      }
+      if (allyWorth) return {type: 'unit', card: bestAlly, isAlly: true};
+      return null;
+    }
     case 'transformHighestAtkOrNull': {
       // c102キルケーの薬（やさしい）：最高ATKの敵を変える
       return byHighestAtk ? {type: 'unit', card: byHighestAtk} : null;
@@ -487,6 +530,11 @@ function aiCardValue(card, ai, player) {
     if (!threat) val -= 2;
     else if (aiUnitValue(threat, player) >= 7 || threat.cost >= 5) val += 3;
     else val += 1;
+  }
+  if (playKind === 'bounce') {
+    // 風袋の開放：戻す価値のある対象がいなければ温存寄りにする
+    const hasTarget = getDeclaredAITarget(card, ai, player, 'normal') !== null;
+    val += hasTarget ? 2 : -8;
   }
   if (playKind === 'search') {
     const eff = getSearchEffect(card);
