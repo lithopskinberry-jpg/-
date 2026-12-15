@@ -80,6 +80,7 @@ function serializeState(G) {
       currentAtk: c.currentAtk !== undefined ? c.currentAtk : c.atk,
       currentHp:  c.currentHp  !== undefined ? c.currentHp  : c.hp,
       sleeping: !!c.sleeping,
+      sleepSkipEot: c.sleepSkipEot || 0, // バンシーの長期睡眠の残りスキップ回数
       hasAttacked: !!c.hasAttacked,
       shieldBroken: !!c.shieldBroken,
       isToken: !!(c._isToken || c.isToken ||

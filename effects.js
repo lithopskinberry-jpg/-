@@ -118,8 +118,16 @@ function triggerOppStartOfTurn(pl) {
 }
 
 function triggerEndOfTurn(pl) {
-  // ターン終了時に睡眠を解除
-  pl.field.forEach(c => { c.sleeping = false; });
+  // ターン終了時に睡眠を解除。ただし長期睡眠（バンシー）は
+  // sleepSkipEot の回数だけ解除をスキップして持続する
+  pl.field.forEach(c => {
+    if ((c.sleepSkipEot || 0) > 0) {
+      c.sleepSkipEot--;
+      c.sleeping = true;
+    } else {
+      c.sleeping = false;
+    }
+  });
   // リスナー方式に統一（登録順に処理）
   [...pl.eotListeners].forEach(l => l.fn());
 }

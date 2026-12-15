@@ -326,6 +326,27 @@ function getDeclaredBattlecryTarget(card, ai, player, difficulty) {
     const best = [...allies].sort((a, b) => score(b) - score(a))[0];
     return {type: 'unit', card: best, isAlly: true};
   }
+  if (policy === 'bounceHighestAtk' || policy === 'bounceBest') {
+    // c106カリュブディス：敵ユニット一体を手札に戻す。対象なしなら本体として出す
+    if (enemyUnits.length === 0) return null;
+    if (policy === 'bounceHighestAtk') {
+      // やさしい：最高ATKを素直に戻す（障壁持ちに吸われることもある）
+      const t = [...enemyUnits].sort((a, b) => b.currentAtk - a.currentAtk)[0];
+      return {type: 'unit', card: t};
+    }
+    // ふつう/つよい：障壁持ちは剥がすだけなので避け、バフ・死亡時・高コスト込みで
+    // 価値の高い敵を戻す。戻す価値が低い小型しかいなければ対象なしで本体として出す
+    const score = (u) => aiUnitValue(u, player) + u.cost * 0.8
+      + (u.trigger && u.trigger.includes('死亡時') ? 2.5 : 0)
+      + Math.max(0, (u.currentAtk + u.currentHp) - (u.atk + u.hp)) * 0.5
+      - (isTokenCard(u) ? 2.0 : 0);
+    const pool = enemyUnits.filter(u => !(u.keyword?.includes('障壁') && !u.shieldBroken));
+    const best = [...pool].sort((a, b) => score(b) - score(a))[0];
+    if (!best) return null;
+    const worthwhile = score(best) >= 7.5 || best.cost >= 5 ||
+      (best.trigger && best.trigger.includes('死亡時'));
+    return worthwhile ? {type: 'unit', card: best} : null;
+  }
   let t = null;
   if (policy === 'weakestEnemyOrFace') {
     t = [...enemyUnits].sort((a, b) => a.currentHp - b.currentHp)[0];
@@ -457,6 +478,15 @@ function aiCardValue(card, ai, player) {
       .sort((a, b) => aiUnitValue(b, player) - aiUnitValue(a, player))[0];
     if (!threat) val -= 8;
     else if (threat.trigger && threat.trigger.includes('死亡時')) val += 2;
+  }
+  if (battlecryKind === 'bounce') {
+    // カリュブディス：戻せる脅威がいれば価値上昇、いなければ5/5本体として控えめに
+    const threat = player.field.filter(c => c.type === 'ユニット' &&
+        !(c.keyword?.includes('障壁') && !c.shieldBroken))
+      .sort((a, b) => aiUnitValue(b, player) - aiUnitValue(a, player))[0];
+    if (!threat) val -= 2;
+    else if (aiUnitValue(threat, player) >= 7 || threat.cost >= 5) val += 3;
+    else val += 1;
   }
   if (playKind === 'search') {
     const eff = getSearchEffect(card);

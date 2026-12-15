@@ -395,6 +395,7 @@ function createBoardCard(card) {
     currentHp: card.hp,
     currentAtk: card.atk,
     sleeping: true, // summoning sickness
+    sleepSkipEot: 0, // バンシー等の長期睡眠：持ち主ターン終了時の解除をスキップする回数
     hasAttacked: false,
     tempBuffs: [],
     shieldBroken: false, // for 障壁
@@ -1067,6 +1068,51 @@ function resolveDeclaredTargets(pl, source, effect, target) {
   return [];
 }
 
+// 現在のターンプレイヤー（オンラインGuest操作の適用中は反転済みで
+// G.player=Guest・isPlayerTurn=true になっているため、この判定で一致する）
+function currentTurnPlayer() {
+  return G.isPlayerTurn ? G.player : G.enemy;
+}
+
+// バウンスで手札に戻すカードを作る。盤面状態（バフ・ダメージ・睡眠・
+// 無効化・障壁消費・枠）はリセットし、素の定義／トークン定義に戻す。
+// トークンは設定コストで再召喚できる（2026-12-13決定）。
+function makeBouncedHandCard(unit) {
+  const wasToken = isTokenCard(unit);
+  const def = ALL_CARDS.find(c => c.id === unit.id);
+  let base = null;
+  if (def && (!wasToken || unit.id === 'c26')) {
+    // 通常カード、およびグリフォン（c53が召喚する元カードのあるトークン）
+    base = {...def};
+  } else {
+    // トークン定義をカード宣言から探す（豚・影・蛇の子など）
+    for (const c of ALL_CARDS) {
+      const eff = (c.effects || []).find(e => e.token && e.token.id === unit.id);
+      if (eff) { base = {...eff.token}; break; }
+    }
+    if (!base && unit.id === 'tok_mid') {
+      base = {id:'tok_mid', name:'フェアリー', cost:1, atk:1, hp:1, keyword:''};
+    }
+    if (!base && unit.id === 'tok_c78') {
+      // キメラは可変（コスト＝ATK＝HP）。盤面の cost が素の値
+      const x = unit.cost || 1;
+      base = {id:'tok_c78', name:'キメラ', cost:x, atk:x, hp:x, keyword:''};
+    }
+    if (!base) {
+      base = {id:unit.id, name:unit.name, cost:unit.cost, atk:unit.atk, hp:unit.hp,
+        keyword:unit.keyword || ''};
+    }
+    base = {...base, type:'ユニット', trigger:'', effect:'', aiRole:''};
+    delete base.effects;
+  }
+  if (base.cost === undefined && typeof TOKEN_COSTS !== 'undefined') {
+    base.cost = TOKEN_COSTS[base.id] ?? 0;
+  }
+  const hand = {...base, uid: Math.random()};
+  if (wasToken) hand._isToken = true;
+  return hand;
+}
+
 function applyDeclaredEffect(pl, source, effect, target) {
   if (effect.condition) {
     if (effect.condition.deckBelow !== undefined && !(pl.deck.length < effect.condition.deckBelow)) return;
@@ -1193,7 +1239,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
         break;
       }
       case 'wake':
-        if (source) source.sleeping = false;
+        if (source) { source.sleeping = false; source.sleepSkipEot = 0; }
         break;
       case 'sigilUses':
         pl.sigilMaxUse = effect.amount;
@@ -1211,6 +1257,14 @@ function applyDeclaredEffect(pl, source, effect, target) {
           if (checkShield(tgt.card)) { logSuppressed = true; break; }
           tgt.card.sleeping = true;
           tgt.card.hasAttacked = true;
+          if (effect.sleepUntil === 'nextOwnerTurnEnd') {
+            // バンシー：対象の持ち主の「次のターン終了時」まで持続。
+            // 持ち主のターン中に付いた場合は、そのターン終了時の解除を1回スキップする。
+            // 持ち主でない側のターン中に付いた場合は、次に来る持ち主ターン終了時で解除。
+            const ownerPl = G.player.field.includes(tgt.card) ? G.player : G.enemy;
+            const skip = ownerPl === currentTurnPlayer() ? 1 : 0;
+            tgt.card.sleepSkipEot = Math.max(tgt.card.sleepSkipEot || 0, skip);
+          }
           if (effect.logPerTarget) {
             addLog(effect.logPerTarget.replace('{target}', tgt.card.name), effect.logClass || 'damage');
             logSuppressed = true; // メインログは出さない
@@ -1360,6 +1414,33 @@ function applyDeclaredEffect(pl, source, effect, target) {
           pl.field.push(stealTarget);
           onCardEnterField(pl, stealTarget);
           addLog(`「${stealTarget.name}」を奪取！自分の場に移した（睡眠）`, 'important');
+          renderAll();
+        }
+        break;
+      }
+      case 'bounce': {
+        // c106カリュブディス：敵ユニット一体を所有者の手札に戻す。
+        // 障壁で無効化。死亡時効果は発動しない。盤面状態はリセットされ、
+        // トークンも手札に戻って設定コストで再召喚できる。
+        // 所有者の手札が上限（7枚）なら、既存の手札追加処理に合わせてバーンされる。
+        if (tgt && tgt.type === 'unit') {
+          const targetUnit = tgt.card;
+          const ownerPl = G.player.field.includes(targetUnit) ? G.player
+            : G.enemy.field.includes(targetUnit) ? G.enemy : null;
+          if (!ownerPl) { logSuppressed = true; break; }
+          if (checkShield(targetUnit)) { logSuppressed = true; break; }
+          const idx = ownerPl.field.indexOf(targetUnit);
+          if (idx < 0) { logSuppressed = true; break; }
+          onCardLeaveField(ownerPl, targetUnit.uid);
+          ownerPl.field.splice(idx, 1);
+          const handCard = makeBouncedHandCard(targetUnit);
+          if (ownerPl.hand.length >= 7) {
+            addLog(`「${targetUnit.name}」は手札に戻ろうとしたが、手札上限のためバーンされた`, 'damage');
+          } else {
+            ownerPl.hand.push(handCard);
+            addLog(`「${targetUnit.name}」を所有者の手札に戻した`, 'damage');
+          }
+          logSuppressed = true;
           renderAll();
         }
         break;
