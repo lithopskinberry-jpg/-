@@ -1245,6 +1245,55 @@
 
   .filter-btn.active { border-color: var(--accent); color: var(--accent); background: rgba(74,158,255,0.1); }
 
+  #filter-btns { display: flex; gap: 0.4rem; flex-wrap: wrap; align-items: center; }
+
+  .deck-search-wrap {
+    position: relative;
+    flex: 1 1 150px;
+    min-width: 130px;
+    display: flex;
+    align-items: center;
+  }
+
+  #deck-search-input {
+    width: 100%;
+    min-width: 0;
+    background: var(--bg3);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    color: var(--text);
+    padding: 0.28rem 1.7rem 0.28rem 0.8rem;
+    font-size: 0.78rem;
+    outline: none;
+  }
+
+  #deck-search-input:focus { border-color: var(--accent); }
+
+  #deck-search-clear {
+    position: absolute;
+    right: 0.25rem;
+    width: 1.3rem;
+    height: 1.3rem;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    background: none;
+    border: none;
+    color: var(--text2);
+    cursor: pointer;
+    font-size: 0.9rem;
+    line-height: 1;
+    padding: 0;
+  }
+
+  .pool-empty {
+    width: 100%;
+    text-align: center;
+    color: var(--text2);
+    font-size: 0.8rem;
+    padding: 2rem 0;
+  }
+
 
   /* ========== ANIMATIONS ========== */
 
@@ -1460,7 +1509,7 @@
         <div class="mode-desc">ルームを作成して友人と対戦しよう。</div>
       </div>
     </button>
-    <div style="text-align:center;font-size:0.7rem;color:rgba(0,0,0,0.45);">Ver. 2026.12.15d</div>
+    <div style="text-align:center;font-size:0.7rem;color:rgba(0,0,0,0.45);">Ver. 2026.12.15e</div>
   </div>
 </div>
 
@@ -1541,7 +1590,13 @@
       <div id="sigil-tabs"></div>
     </div>
   </div>
-  <div class="filter-bar" id="filter-bar"></div>
+  <div class="filter-bar" id="filter-bar">
+    <div id="filter-btns"></div>
+    <div class="deck-search-wrap">
+      <input id="deck-search-input" type="search" placeholder="🔍 カード名・効果で検索" autocomplete="off">
+      <button id="deck-search-clear" type="button" aria-label="検索をクリア">×</button>
+    </div>
+  </div>
   <div class="deck-body">
     <div class="card-pool" id="card-pool"></div>
     <div class="deck-sidebar">

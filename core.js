@@ -5,6 +5,7 @@
 let selectedSigil = null;
 let playerDeck = [];
 let filterType = 'all';
+let deckSearchQuery = ''; // デッキ構築のワード検索（画面を離れても保持）
 
 let G = {}; // game state
 
@@ -87,8 +88,53 @@ function renderSigilTabs() {
   });
 }
 
+// ===== DECK SEARCH =====
+// カタカナ→ひらがな・小文字化して、かなのゆれを吸収する
+function normalizeSearchText(s) {
+  return String(s || '')
+    .replace(/[ァ-ヶ]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0x60))
+    .toLowerCase();
+}
+
+// カード名・効果テキスト・キーワード・タイプの部分一致。
+// 空白区切りで複数語を指定した場合はAND検索。
+function cardMatchesSearch(card, query) {
+  const terms = normalizeSearchText(query).split(/\s+/).filter(Boolean);
+  if (terms.length === 0) return true;
+  const haystack = normalizeSearchText(
+    [card.name, card.effect, card.keyword, card.type].filter(Boolean).join(' '));
+  return terms.every(t => haystack.includes(t));
+}
+
+function initDeckSearch() {
+  const input = document.getElementById('deck-search-input');
+  const clearBtn = document.getElementById('deck-search-clear');
+  if (!input || input.dataset.bound) return;
+  input.dataset.bound = '1';
+  input.value = deckSearchQuery;
+  const syncClear = () => {
+    if (clearBtn) clearBtn.style.display = input.value ? 'flex' : 'none';
+  };
+  input.addEventListener('input', () => {
+    deckSearchQuery = input.value;
+    syncClear();
+    renderCardPool(); // プールだけ再描画し、入力欄とフォーカスは保持する
+  });
+  if (clearBtn) {
+    clearBtn.onclick = () => {
+      input.value = '';
+      deckSearchQuery = '';
+      syncClear();
+      renderCardPool();
+      input.focus();
+    };
+  }
+  syncClear();
+}
+
 function renderFilterBar() {
-  const bar = document.getElementById('filter-bar');
+  // ボタン群だけ再描画する（検索入力欄を作り直すとフォーカスが外れるため）
+  const bar = document.getElementById('filter-btns') || document.getElementById('filter-bar');
   const types = ['all', 'ユニット', 'スペル', '陣地'];
   bar.innerHTML = '';
   types.forEach(t => {
@@ -98,6 +144,7 @@ function renderFilterBar() {
     btn.onclick = () => { filterType = t; renderFilterBar(); renderCardPool(); };
     bar.appendChild(btn);
   });
+  initDeckSearch();
 }
 
 // ===== DECK LIMIT HELPERS =====
@@ -128,7 +175,15 @@ function renderCardPool() {
   const pool = document.getElementById('card-pool');
   pool.innerHTML = '';
   const cards = (filterType === 'all' ? ALL_CARDS : ALL_CARDS.filter(c => c.type === filterType))
+    .filter(c => cardMatchesSearch(c, deckSearchQuery))
     .slice().sort((a, b) => a.cost - b.cost);
+  if (cards.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'pool-empty';
+    empty.textContent = '該当するカードがありません';
+    pool.appendChild(empty);
+    return;
+  }
   const legendTotal = legendCountInDeck();
   cards.forEach(card => {
     const count = playerDeck.filter(c => c.id === card.id).length;
