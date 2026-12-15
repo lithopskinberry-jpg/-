@@ -95,9 +95,11 @@ function aiAct() {
 
   // シジル発動（AI）
   if (ai.sigilUseCount < ai.sigilMaxUse && ai.mana >= Math.max(0, 2 - (ai.sigilDiscount || 0))) {
-    const hp = ai.sigil;
+    let hp = ai.sigil;
     let target = null;
-    switch(hp.id) {
+    const allChoiceEasy = (ai.extraSigils || []).length > 0 ? aiChooseSigilUse(ai, player, 'easy') : null;
+    if (allChoiceEasy) { hp = allChoiceEasy.hp; target = allChoiceEasy.target; }
+    else switch(hp.id) {
       case 'burn': 
         const weakUnit = player.field.filter(c => c.type === 'ユニット').sort((a,b) => a.currentHp - b.currentHp)[0];
         target = weakUnit ? {type:'unit', card: weakUnit} : {type:'face'};
@@ -670,12 +672,17 @@ function aiActNormal(difficulty) {
 
   // --- シジル ---
   if (ai.sigilUseCount < ai.sigilMaxUse && ai.mana >= Math.max(0, 2 - (ai.sigilDiscount || 0))) {
-    const hp = ai.sigil;
+    let hp = ai.sigil;
     let target = null;
     const hasHealBuff = ai.field.some(c => c.aiRole === 'healSynergy');
+    // 天魔の魔女でシジル追加済みなら状況で種類を選ぶ
+    const allChoice = (ai.extraSigils || []).length > 0 ? aiChooseSigilUse(ai, player, difficulty) : null;
     // Hard: シジルの使いどころを盤面で判断する（skipなら攻撃フェーズへ）
-    const hardSigil = isHard ? aiHardSigilTarget(ai, player) : null;
-    if (hardSigil && hardSigil.skip) {
+    const hardSigil = (!allChoice && isHard) ? aiHardSigilTarget(ai, player) : null;
+    if (allChoice) {
+      hp = allChoice.hp;
+      target = allChoice.target;
+    } else if (hardSigil && hardSigil.skip) {
       // シジルを使わず攻撃へ（下の攻撃フェーズにフォールスルー）
     } else if (hardSigil) {
       target = hardSigil.target;
@@ -825,7 +832,7 @@ function aiHardHasFaceLethal(ai, player) {
   let dmg = aiHardFaceDamage(ai, player);
   if (dmg <= 0) return false;
   const sigilCost = Math.max(0, 2 - (ai.sigilDiscount || 0));
-  if (ai.sigil && ai.sigil.id === 'burn'
+  if (ai.sigil && (ai.sigil.id === 'burn' || (ai.extraSigils || []).includes('burn'))
       && ai.sigilUseCount < ai.sigilMaxUse && ai.mana >= sigilCost) {
     dmg += 1;
   }
@@ -1100,6 +1107,75 @@ function getAIHardSpellTarget(card, ai, player) {
 }
 
 // Hard のシジル判断：{target} か {skip:true}
+// 天魔の魔女の登場時、AIが追加するシジル種類を状況で選ぶ
+function aiChooseSigilToAdd(ai, player, candidates) {
+  const enemyUnits = player.field.filter(c => c.type === 'ユニット');
+  const allyUnits = ai.field.filter(c => c.type === 'ユニット');
+  const score = {
+    burn: player.hp <= 12 ? 5 : 3.5,
+    draw: ai.hand.length <= 3 ? 5 : 4,
+    mid: allyUnits.length < enemyUnits.length ? 4.5 : 3,
+    heal: ai.hp <= 12 ? 5 : 2,
+    buff: allyUnits.length >= 2 ? 3.5 : 2,
+    debuff: enemyUnits.some(u => u.currentAtk >= 3) ? 4 : 2.5,
+  };
+  return [...candidates].sort((a, b) => (score[b.id] || 0) - (score[a.id] || 0))[0] || null;
+}
+
+// 天魔の魔女でシジル追加済みのAIが、使用できる種類の中から状況に応じて選ぶ
+function aiChooseSigilUse(ai, player, difficulty) {
+  const enemyUnits = player.field.filter(c => c.type === 'ユニット');
+  const allyUnits = ai.field.filter(c => c.type === 'ユニット');
+  const options = [];
+  const usable = new Set(availableSigils(ai).map(s => s.id));
+  const add = (id, score, target) => {
+    if (usable.has(id)) options.push({hp: SIGIL_LIST.find(s => s.id === id), score, target});
+  };
+
+  // 焦熱：リーサル最優先、次に1点で倒せる価値の高い敵、なければ本体圧力
+  if (player.hp <= 1) add('burn', 100, {type:'face'});
+  const killable = enemyUnits
+    .filter(u => u.currentHp + getAuraBonus(player).hp <= 1
+      && !(u.keyword?.includes('障壁') && !u.shieldBroken))
+    .sort((a,b) => aiUnitValue(b, player) - aiUnitValue(a, player))[0];
+  if (killable) add('burn', 6 + aiUnitValue(killable, player), {type:'unit', card: killable});
+  add('burn', player.hp <= 10 ? 4 : 2.2, {type:'face'});
+
+  // 叡智：手札が薄いほど優先（常に使える保険）
+  if (ai.deck.length > 0) add('draw', ai.hand.length <= 2 ? 5 : ai.hand.length <= 4 ? 3.5 : 2, null);
+
+  // 召喚：盤面が不利・空いているとき
+  if (ai.field.length < 5) add('mid', allyUnits.length < enemyUnits.length ? 4.5 : 3, null);
+
+  // 治癒：本体が削れている／価値の高い味方が傷んでいるとき
+  const damaged = allyUnits.filter(c => c.currentHp < c.hp)
+    .sort((a,b) => aiUnitValue(b, ai) - aiUnitValue(a, ai))[0];
+  if (ai.maxHp - ai.hp >= 6) add('heal', 5, {type:'ally'});
+  else if (damaged && aiUnitValue(damaged, ai) >= 4) add('heal', 3.5, {type:'unit', card: damaged, isAlly:true});
+  else if (ai.hp < ai.maxHp) add('heal', 1.5, {type:'ally'});
+
+  // 鼓舞：攻撃できる味方がいるとき
+  const ready = allyUnits.filter(c => !c.sleeping && !c.hasAttacked)
+    .sort((a,b) => b.currentAtk - a.currentAtk)[0];
+  if (ready) add('buff', 3.5, {type:'unit', card: ready, isAlly:true});
+  else if (allyUnits.length > 0) add('buff', 1.8, {type:'unit', card: allyUnits[0], isAlly:true});
+
+  // 衰弱：攻撃力の高い敵がいるとき（障壁持ちは無効化されるので避ける）
+  const strong = enemyUnits
+    .filter(u => !(u.keyword?.includes('障壁') && !u.shieldBroken))
+    .sort((a,b) => b.currentAtk - a.currentAtk)[0];
+  if (strong && strong.currentAtk >= 3) add('debuff', 4, {type:'unit', card: strong});
+  else if (strong && strong.currentAtk >= 2) add('debuff', 2.8, {type:'unit', card: strong});
+
+  if (options.length === 0) return null;
+  options.sort((a,b) => b.score - a.score);
+  // やさしいは最善手に寄せつつ少しばらつかせる
+  if (difficulty === 'easy' && options.length > 1 && Math.random() < 0.3) {
+    return options[Math.floor(Math.random() * Math.min(3, options.length))];
+  }
+  return options[0];
+}
+
 function aiHardSigilTarget(ai, player) {
   const id = ai.sigil && ai.sigil.id;
   const enemyUnits = player.field.filter(c => c.type === 'ユニット');

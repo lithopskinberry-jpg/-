@@ -55,6 +55,7 @@ function serializeState(G) {
       sigilUseCount: pl.sigilUseCount,
       sigilMaxUse: pl.sigilMaxUse,
       sigilDiscount: pl.sigilDiscount || 0,
+      extraSigils: [...(pl.extraSigils || [])],
       sigil: { ...pl.sigil },
       deck: pl.deck.map(serializeCard),
       hand: pl.hand.map(serializeCard),
@@ -155,6 +156,7 @@ function deserializeState(snap) {
       sigilUseCount: data.sigilUseCount ?? 0,
       sigilMaxUse: data.sigilMaxUse ?? 1,
       sigilDiscount: data.sigilDiscount ?? 0,
+      extraSigils: Array.isArray(data.extraSigils) ? [...data.extraSigils] : [],
       sigil: { ...(data.sigil || {}) },
       deck:  (data.deck  || []).map(restoreCard),
       hand:  (data.hand  || []).map(restoreCard),
@@ -455,8 +457,9 @@ async function applyGuestAction(type, payload) {
       const { sigilId, targetType, targetSide, targetIdx } = payload;
       withGuestPerspective(() => {
         const target = resolveTarget(targetType, targetSide, targetIdx, null, true);
-        // G.player.sigilがguestのもの（反転済み）
-        const hp = G.player.sigil;
+        // G.playerがguest（反転済み）。選んだ種類は、天魔の魔女で全シジル追加済みの場合のみ自分のシジル以外を許可
+        const hp = SIGIL_LIST.find(s => s.id === sigilId) || G.player.sigil;
+        if (hp.id !== G.player.sigil.id && !(G.player.extraSigils || []).includes(hp.id)) return;
         // 対象制限の検証（細工ペイロード対策）：焦熱・衰弱は相手側のみ、治癒・鼓舞は自軍側のみ
         const targetInEnemy = target && target.card && G.enemy.field.includes(target.card);
         const targetInAlly = target && target.card && G.player.field.includes(target.card);
@@ -561,12 +564,14 @@ async function applyGuestAction(type, payload) {
       break;
     }
 
-    case 'sigil-change': {
-      // c100天魔の魔女：Guestが選んだシジルを適用する
+    case 'sigil-add': {
+      // c100天魔の魔女：Guestが選んだ追加シジルを検証して適用する
       const chosen = SIGIL_LIST.find(s => s.id === payload.sigilId);
-      if (chosen) {
-        G.enemy.sigil = { ...chosen };
-        addLog(`天魔の魔女：相手がシジルを「${chosen.name}」に変更`, 'important');
+      G.enemy.extraSigils = G.enemy.extraSigils || [];
+      if (chosen && chosen.id !== G.enemy.sigil.id
+          && !G.enemy.extraSigils.includes(chosen.id)) {
+        G.enemy.extraSigils.push(chosen.id);
+        addLog(`天魔の魔女：相手のシジルに「${chosen.name}」が追加された`, 'important');
       }
       break;
     }

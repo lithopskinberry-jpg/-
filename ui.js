@@ -944,7 +944,10 @@ function renderAll() {
   const sigilRemain = G.player.sigilMaxUse - G.player.sigilUseCount;
   const sigilCountTxt = G.player.sigilMaxUse > 1 ? `残${sigilRemain}/${G.player.sigilMaxUse}` : '';
   const displaySigil = G.player.sigil || selectedSigil;
-  hpBtn.innerHTML = `<span style="font-size:1rem">${displaySigil.icon}</span><span>${displaySigil.name}</span>${sigilCountTxt ? `<span style="font-size:0.6rem;color:var(--text2)">${sigilCountTxt}</span>` : ''}`;
+  const sigilLabel = (G.player.extraSigils || []).length > 0
+    ? `<span style="font-size:1rem">${displaySigil.icon}</span><span>${displaySigil.name}＋</span>`
+    : `<span style="font-size:1rem">${displaySigil.icon}</span><span>${displaySigil.name}</span>`;
+  hpBtn.innerHTML = `${sigilLabel}${sigilCountTxt ? `<span style="font-size:0.6rem;color:var(--text2)">${sigilCountTxt}</span>` : ''}`;
   hpBtn.className = 'ctrl-sigil' + (G.player.sigilUseCount >= G.player.sigilMaxUse || G.player.mana < getSigilCost() ? ' used' : '');
   // discard中はターン終了不可
   const endBtn = document.getElementById('btn-end-turn');
@@ -963,7 +966,7 @@ function renderAll() {
       if (!hasGuard || attackerIsHidden) ePortrait.classList.add('targetable');
     } else if (G.phase === 'hero-targeting') {
       // 焦熱は相手本体のみ、治癒は自分のみ（鼓舞・衰弱はユニットのみ）
-      const sigilId = (G.player.sigil || selectedSigil).id;
+      const sigilId = currentSigilId();
       if (sigilId === 'burn') ePortrait.classList.add('targetable');
       if (sigilId === 'heal') pPortrait.classList.add('targetable');
     } else if (G.phase === 'targeting') {
@@ -989,12 +992,12 @@ function renderAll() {
 
   ePortrait.onclick = () => {
     if (G.phase === 'attack-select') onClickTarget({type:'face'});
-    else if (G.phase === 'hero-targeting' && (G.player.sigil || selectedSigil).id === 'burn') onClickTarget({type:'face'});
+    else if (G.phase === 'hero-targeting' && currentSigilId() === 'burn') onClickTarget({type:'face'});
     else if (G.phase === 'targeting') onClickTarget({type:'face', owner: 'enemy'});
   };
 
   pPortrait.onclick = () => {
-    if (G.phase === 'hero-targeting' && (G.player.sigil || selectedSigil).id === 'heal') onClickTarget({type:'ally'});
+    if (G.phase === 'hero-targeting' && currentSigilId() === 'heal') onClickTarget({type:'ally'});
     else if (G.phase === 'targeting') onClickTarget({type:'face', owner: 'player'});
   };
   presentationAfterRender();
@@ -1075,7 +1078,7 @@ function renderField(elId, field, isPlayer) {
           }
         } else if (G.phase === 'hero-targeting') {
           // シジル対象制限：焦熱・衰弱は敵ユニットのみ、治癒・鼓舞は自ユニットのみ
-          const sigilId = (G.player.sigil || selectedSigil).id;
+          const sigilId = currentSigilId();
           const sideOk = (sigilId === 'burn' || sigilId === 'debuff') ? !isPlayer
             : (sigilId === 'heal' || sigilId === 'buff') ? isPlayer
             : false;
@@ -1642,6 +1645,7 @@ document.addEventListener('DOMContentLoaded', () => {
     G.targetingMode = null;
     G.multiTargetStore = null;
     G.placeSelect = null;
+    G.pendingSigilId = null;
     clearTargetPrompt();
     document.getElementById('card-confirm-bar').classList.remove('active');
     renderAll();

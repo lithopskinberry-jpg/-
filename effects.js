@@ -57,10 +57,10 @@ function onCardEnterField(pl, bc) {
   });
 }
 
-// シジルコスト割引の宣言値（c100天魔の魔女 kind:'sigilChange' の discount）。
+// シジルコスト割引の宣言値（c100天魔の魔女 kind:'sigilAdd' の discount）。
 // 付与はエンジン側、解除は場を離れたとき／無効化されたときにここで読んで引く
 function getSigilDiscountAmount(card) {
-  const effect = getCardEffects(card).find(e => e.kind === 'sigilChange');
+  const effect = getCardEffects(card).find(e => e.kind === 'sigilAdd');
   return effect ? (effect.discount || 0) : 0;
 }
 

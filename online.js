@@ -155,6 +155,7 @@ function hostStartGame(setup) {
       sigilUseCount: 0,
       sigilMaxUse: 1,
       sigilDiscount: 0,
+      extraSigils: [],
       deckOutCount: 0,
       sotListeners: [],
       eotListeners: [],

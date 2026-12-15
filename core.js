@@ -434,6 +434,7 @@ function startGame() {
       sigilUseCount: 0,
       sigilMaxUse: 1,
       sigilDiscount: 0,
+      extraSigils: [],
       deckOutCount: 0,
       sotListeners: [],  // ターン開始時トリガー [{uid, fn}]
       eotListeners: [],  // ターン終了時トリガー [{uid, fn}]
@@ -457,6 +458,8 @@ function startGame() {
       sigil: {...aiSigil},
       sigilUseCount: 0,
       sigilMaxUse: 1,
+      sigilDiscount: 0,
+      extraSigils: [],
       deckOutCount: 0,
       sotListeners: [],
       eotListeners: [],
@@ -1559,19 +1562,30 @@ function applyDeclaredEffect(pl, source, effect, target) {
         logSuppressed = true;
         break;
       }
-      case 'sigilChange': {
-        // c100天魔の魔女：登場時シジル変更＋場にいる限りコスト割引
-        // 割引の解除は onCardLeaveField / applyNullify が宣言（discount）を読んで行う
+      case 'sigilAdd': {
+        // c100天魔の魔女：登場時、シジルを1種類選んで追加する（場を離れても残る）
+        // ＋場にいる限りコスト割引（解除は onCardLeaveField / applyNullify が宣言 discount を読んで行う）
         pl.sigilDiscount = (pl.sigilDiscount || 0) + (effect.discount || 0);
-        if (pl === G.player && G._applyingGuestAction) {
-          // HostがGuest操作を適用中：選択はGuest側で行い、sigil-changeアクションで届く
-          addLog('天魔の魔女：相手がシジルを選んでいます', 'important');
+        const candidates = SIGIL_LIST.filter(s =>
+          s.id !== pl.sigil.id && !(pl.extraSigils || []).includes(s.id));
+        if (candidates.length === 0) {
+          addLog('天魔の魔女：追加できるシジルはもうない', 'important');
+        } else if (pl === G.player && G._applyingGuestAction) {
+          // HostがGuest操作を適用中：選択はGuest側で行い、sigil-addアクションで届く
+          addLog('天魔の魔女：相手が追加するシジルを選んでいます', 'important');
         } else if (pl === G.player) {
-          addLog('天魔の魔女：シジルコストが2下がった', 'important');
-          showSigilChangeModal();
+          showSigilChoiceModal('追加するシジルを選んでください', candidates, chosen => {
+            addExtraSigil(G.player, chosen);
+            if (G.onlineMode && !G._applyingGuestAction) {
+              if (Online.myRole === 'host') hostPushSnapshot();
+              else sendAction({ type: 'sigil-add', sigilId: chosen.id });
+            }
+            renderAll();
+          }, false);
         } else {
-          pl.sigil = {...SIGIL_LIST[0]}; // AI：burn固定
-          addLog('天魔の魔女：AIがシジルを変更した', 'important');
+          // AI：状況に応じて追加する種類を選ぶ
+          const chosen = aiChooseSigilToAdd(pl, G.player, candidates);
+          if (chosen) addExtraSigil(pl, chosen);
         }
         break;
       }
@@ -2573,39 +2587,52 @@ function completeSearchChoice(cardId) {
   renderAll();
 }
 
-// ===== SIGIL CHANGE MODAL (天魔の魔女) =====
-function showSigilChangeModal() {
-  let modal = document.getElementById('modal-sigil-change');
+// ===== SIGIL CHOICE MODAL (天魔の魔女：追加時・使用時の種類選択) =====
+// 使用できるシジル一覧（自分のシジル＋天魔の魔女で追加したもの）
+function availableSigils(pl) {
+  const ids = [pl.sigil.id, ...(pl.extraSigils || [])];
+  return SIGIL_LIST.filter(s => ids.includes(s.id));
+}
+function addExtraSigil(pl, sigil) {
+  pl.extraSigils = pl.extraSigils || [];
+  if (sigil.id !== pl.sigil.id && !pl.extraSigils.includes(sigil.id)) {
+    pl.extraSigils.push(sigil.id);
+  }
+  addLog(`天魔の魔女：シジル「${sigil.name}」が追加された`, 'important');
+}
+function showSigilChoiceModal(title, sigils, onChoose, cancelable) {
+  let modal = document.getElementById('modal-sigil-choice');
   if (!modal) {
     modal = document.createElement('div');
-    modal.id = 'modal-sigil-change';
+    modal.id = 'modal-sigil-choice';
     modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.75);display:flex;align-items:center;justify-content:center;z-index:9999;';
     modal.innerHTML = `
       <div style="background:#1a1a2e;border:2px solid #a855f7;border-radius:12px;padding:1.5rem;max-width:420px;width:92%;text-align:center;">
-        <div style="font-size:1.1rem;color:#e2b4ff;margin-bottom:1rem;font-weight:bold;">🧙‍♀️ 天魔の魔女<br><span style="font-size:0.85rem;color:#ccc;">シジルの種類を選んでください</span></div>
-        <div id="sigil-change-list" style="display:flex;flex-wrap:wrap;gap:0.6rem;justify-content:center;margin-bottom:1rem;"></div>
+        <div style="font-size:1.1rem;color:#e2b4ff;margin-bottom:1rem;font-weight:bold;">🧙‍♀️ 天魔の魔女<br><span style="font-size:0.85rem;color:#ccc;" id="sigil-choice-title"></span></div>
+        <div id="sigil-choice-list" style="display:flex;flex-wrap:wrap;gap:0.6rem;justify-content:center;margin-bottom:1rem;"></div>
+        <button id="sigil-choice-cancel" style="background:#2d2d4e;border:2px solid #555;border-radius:8px;padding:0.5rem 1.2rem;color:#fff;cursor:pointer;font-size:0.85rem;">キャンセル</button>
       </div>`;
     document.body.appendChild(modal);
   }
-  const list = document.getElementById('sigil-change-list');
+  document.getElementById('sigil-choice-title').textContent = title;
+  const list = document.getElementById('sigil-choice-list');
   list.innerHTML = '';
-  SIGIL_LIST.forEach(s => {
+  sigils.forEach(s => {
     const btn = document.createElement('button');
-    const isSelected = G.player.sigil.id === s.id;
-    btn.style.cssText = `background:${isSelected ? '#6d28d9' : '#2d2d4e'};border:2px solid ${isSelected ? '#a855f7' : '#555'};border-radius:8px;padding:0.6rem 0.8rem;color:#fff;cursor:pointer;min-width:100px;font-size:0.85rem;`;
+    const isOwn = G.player.sigil.id === s.id;
+    btn.style.cssText = `background:${isOwn ? '#6d28d9' : '#2d2d4e'};border:2px solid ${isOwn ? '#a855f7' : '#555'};border-radius:8px;padding:0.6rem 0.8rem;color:#fff;cursor:pointer;min-width:100px;font-size:0.85rem;`;
     btn.innerHTML = `<div style="font-size:1.3rem">${s.icon}</div><div style="font-weight:bold">${s.name}</div><div style="font-size:0.75rem;color:#aaa;margin-top:2px">${s.desc}</div>`;
     btn.onclick = () => {
-      G.player.sigil = {...s};
-      addLog(`天魔の魔女：シジルを「${s.name}」に変更`, 'important');
       modal.style.display = 'none';
-      if (G.onlineMode && !G._applyingGuestAction) {
-        if (Online.myRole === 'host') hostPushSnapshot();
-        else sendAction({ type: 'sigil-change', sigilId: s.id });
-      }
-      renderAll();
+      onChoose(s);
     };
     list.appendChild(btn);
   });
+  const cancelBtn = document.getElementById('sigil-choice-cancel');
+  cancelBtn.style.display = cancelable ? '' : 'none';
+  cancelBtn.onclick = () => {
+    modal.style.display = 'none';
+  };
   modal.style.display = 'flex';
 }
 
@@ -2614,16 +2641,31 @@ function getSigilCost() {
   return Math.max(0, 2 - (G.player.sigilDiscount || 0));
 }
 
+// 対象選択中のシジル種類（天魔の魔女で選んだ種類。未選択なら自分のシジル）
+function currentSigilId() {
+  return G.pendingSigilId || (G.player.sigil || selectedSigil).id;
+}
+
 function useSigil() {
   if (!G.isPlayerTurn || G.gameOver) return;
   if (G.player.sigilUseCount >= G.player.sigilMaxUse) return;
   const cost = getSigilCost();
   if (G.player.mana < cost) return;
 
-  const hp = G.player.sigil;
+  // 天魔の魔女でシジル追加済みなら、使うたびに種類を選ぶ
+  if ((G.player.extraSigils || []).length > 0) {
+    showSigilChoiceModal('使用するシジルを選んでください', availableSigils(G.player),
+      chosen => proceedSigil(chosen), true);
+    return;
+  }
+  proceedSigil(G.player.sigil);
+}
+
+function proceedSigil(hp) {
   const needsTarget = ['burn', 'heal', 'buff', 'debuff'].includes(hp.id);
 
   if (needsTarget) {
+    G.pendingSigilId = hp.id;
     G.phase = 'hero-targeting';
     G.selectedCard = null;
     document.getElementById('ctrl-status').textContent = `シジル対象を選択 (${hp.name})`;
@@ -2633,11 +2675,14 @@ function useSigil() {
     return;
   }
 
-  executeSigil(null);
+  executeSigil(null, hp);
 }
 
-function executeSigil(target) {
-  const hp = G.player.sigil;
+function executeSigil(target, sigilOverride) {
+  const hp = sigilOverride
+    || SIGIL_LIST.find(s => s.id === G.pendingSigilId)
+    || G.player.sigil;
+  G.pendingSigilId = null;
   const onlineAction = buildOnlineAction('use-sigil', target, { sigilId: hp.id });
   const sigilSnap = captureSigilSnapshot(G.player, G.enemy, target);
   G.player.mana -= getSigilCost();
