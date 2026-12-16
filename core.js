@@ -1043,6 +1043,7 @@ function resolveDeclaredTargets(pl, source, effect, target) {
     const ownerPl = t.side === 'enemy' ? opp : pl;
     let pool = ownerPl.field.filter(c => c.type === 'ユニット' && !(t.excludeSelf && c === source));
     if (t.filter === 'notSleeping') pool = pool.filter(c => !c.sleeping);
+    if (t.filter === 'damaged') pool = pool.filter(c => c.currentHp < c.hp);
     if (t.select === 'lowestHp') {
       const bonusHp = getAuraBonus(ownerPl).hp;
       pool = pool.filter(c => c.currentHp + bonusHp > 0);

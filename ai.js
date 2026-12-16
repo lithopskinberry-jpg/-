@@ -616,6 +616,17 @@ function aiCardValue(card, ai, player) {
     if (!eff || searchCandidates(ai, eff).length === 0) val -= 10;
     else if (ai.hand.length <= 3) val += 1.5;
   }
+  const eotKind = (getCardEffects(card, 'eot')[0] || {}).kind;
+  if (eotKind === 'sleep') {
+    // アルラウネ：起きている敵がいるほど、盤面に残して眠らせる価値が高い
+    const awakeEnemies = player.field.filter(c => c.type === 'ユニット' && !c.sleeping).length;
+    val += awakeEnemies > 0 ? Math.min(awakeEnemies, 3) : -1;
+  }
+  if (eotKind === 'heal') {
+    // ブラウニー：傷ついた味方がいるときに出す価値を少し上げる
+    const damagedAllies = ai.field.filter(c => c.type === 'ユニット' && c.currentHp < c.hp).length;
+    if (damagedAllies > 0) val += 1.5;
+  }
 
   return val;
 }
