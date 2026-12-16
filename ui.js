@@ -240,15 +240,16 @@ function updateDragAttack(e) {
       const def = hit.target.card;
       info = {
         type: 'unit',
-        defVal: displayAtk(def, G.enemy),
+        defVal: cappedUnitDamage(attacker, displayAtk(def, G.enemy)),
         defHp: displayHp(def, G.enemy),
         atkHp: displayHp(attacker, G.player),
         // 障壁があるとダメージも必殺も無効化されるので倒せない
         lethal: !(def.keyword?.includes('障壁') && !def.shieldBroken) &&
-          ((attacker.keyword?.includes('必殺') && atkVal > 0) || displayHp(def, G.enemy) <= atkVal),
+          ((attacker.keyword?.includes('必殺') && atkVal > 0) || displayHp(def, G.enemy) <= cappedUnitDamage(def, atkVal)),
       };
     }
-    prev.textContent = dragAttackPreviewText(atkVal, info);
+    prev.textContent = dragAttackPreviewText(
+      hit.target.type === 'unit' ? cappedUnitDamage(hit.target.card, atkVal) : atkVal, info);
     prev.style.display = 'block';
     const px = Math.max(80, Math.min(window.innerWidth - 80, e.clientX));
     prev.style.left = px + 'px';

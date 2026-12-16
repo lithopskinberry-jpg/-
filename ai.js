@@ -264,7 +264,7 @@ function getDeclaredAITarget(card, ai, player, difficulty) {
       // 仕様決定（判断3）：AIもプレイヤーと同じく、対象がいなければ本体に撃たない
       return byHighestAtk ? {type: 'unit', card: byHighestAtk} : null;
     case 'killableOrHighestAtkEnemyOrNull': {
-      const killable = enemyUnits.filter(c => c.currentHp <= effect.amount)
+      const killable = enemyUnits.filter(c => c.currentHp <= cappedUnitDamage(c, effect.amount))
         .sort((a, b) => b.currentAtk - a.currentAtk)[0];
       const t = killable || byHighestAtk;
       return t ? {type: 'unit', card: t} : null;
@@ -1069,7 +1069,8 @@ function aiHardAttackScore(attacker, ai, player, target) {
 
   const defender = target.card;
   const defAura = getAuraBonus(player);
-  const defVal = Math.max(0, defender.currentAtk + defAura.atk);
+  const defVal = cappedUnitDamage(attacker, Math.max(0, defender.currentAtk + defAura.atk));
+  const atkValCapped = cappedUnitDamage(defender, atkVal);
   const defHp = defender.currentHp + defAura.hp;
   const defValue = aiUnitValue(defender, player);
   const atkValue = aiUnitValue(attacker, ai);
@@ -1087,8 +1088,8 @@ function aiHardAttackScore(attacker, ai, player, target) {
     damageDealt = 0;
     defenderDies = false;
   } else {
-    damageDealt = atkVal;
-    defenderDies = atkVal > 0 && (atkLethal || atkVal >= defHp);
+    damageDealt = atkValCapped;
+    defenderDies = atkValCapped > 0 && (atkLethal || atkValCapped >= defHp);
   }
   if (atkFirst && !defFirst && defenderDies) {
     attackerDies = false; // 先制で倒し切れば反撃なし
@@ -1220,7 +1221,7 @@ function getAIHardSpellTarget(card, ai, player) {
       && effect.target.zone === 'unit') {
     const killable = enemyUnits
       .filter(u => !(u.keyword?.includes('障壁') && !u.shieldBroken))
-      .filter(u => u.currentHp + getAuraBonus(player).hp <= (effect.amount || 0))
+      .filter(u => u.currentHp + getAuraBonus(player).hp <= cappedUnitDamage(u, effect.amount || 0))
       .sort((a, b) => aiUnitValue(b, player) - aiUnitValue(a, player))[0];
     if (killable) return {type: 'unit', card: killable};
     const best = [...enemyUnits].sort((a, b) => aiUnitValue(b, player) - aiUnitValue(a, player))[0];
@@ -1242,7 +1243,7 @@ function getAIHardSpellTarget(card, ai, player) {
   // 全体ダメージ：小さな敵1体だけに高コスト全体を切らない
   if (effect.kind === 'damage' && effect.target && effect.target.select === 'all') {
     const killedValue = enemyUnits
-      .filter(u => u.currentHp + getAuraBonus(player).hp <= (effect.amount || 0))
+      .filter(u => u.currentHp + getAuraBonus(player).hp <= cappedUnitDamage(u, effect.amount || 0))
       .reduce((s, u) => s + aiUnitValue(u, player), 0);
     if (cost >= 5 && killedValue < 4 && enemyUnits.length <= 2) return null;
     return base;

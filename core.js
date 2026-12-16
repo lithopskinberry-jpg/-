@@ -846,6 +846,19 @@ function reducedPlayerDamage(pl, amount) {
   return Math.max(0, amount - playerDamageReduction(pl));
 }
 
+// ユニットが1回に受けるダメージの上限（ケルベロス等。無効化済みは上限なし）
+function unitDamageCap(unit) {
+  if (!unit || unit.effect === '【無効化済み】') return Infinity;
+  const caps = getCardEffects(unit, 'aura')
+    .filter(e => e.kind === 'damageCap')
+    .map(e => e.amount);
+  return caps.length ? Math.min(...caps) : Infinity;
+}
+// 上限適用後の実ダメージ
+function cappedUnitDamage(unit, amount) {
+  return Math.min(amount, unitDamageCap(unit));
+}
+
 // ユニットが貫通を持つか（自身のキーワード or 騒乱スタンピードオーラ）
 // 魔力溢れる遺跡(c79)オーラ：両者どちらかの場にあればtrue（重複なし）
 function isManaAuraActive() {
@@ -1294,7 +1307,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
             if (effect.shieldLog) addLog(effect.shieldLog, effect.logClass || 'damage');
             logSuppressed = true;
           } else {
-            tgt.card.currentHp -= dmgAmount;
+            tgt.card.currentHp -= cappedUnitDamage(tgt.card, dmgAmount);
             cleanDeadUnits();
           }
         }
@@ -1512,7 +1525,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
             remaining--;
             if (effect.logShield) addLog(effect.logShield.replace('{target}', ct.name), effect.logClass || 'damage');
           } else {
-            ct.currentHp -= effect.amount;
+            ct.currentHp -= cappedUnitDamage(ct, effect.amount);
             remaining--;
             if (effect.logHit) addLog(effect.logHit.replace('{target}', ct.name).replace('{remaining}', remaining), effect.logClass || 'damage');
             if (ct.currentHp + hpBonus <= 0) {
@@ -1534,7 +1547,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
             checkShield(dt);
             addLog(`「${dt.name}」の障壁がアヌビスの天秤を吸収`, 'damage');
           } else {
-            dt.currentHp -= effect.amount || 1;
+            dt.currentHp -= cappedUnitDamage(dt, effect.amount || 1);
             addLog(`「${dt.name}」に${effect.amount || 1}点ダメージ`, 'damage');
           }
           const ownerDt = G.enemy.field.includes(dt) ? G.enemy : G.player;
@@ -2292,10 +2305,15 @@ function dealDamageToUnit(unit, amount) {
   if (checkShield(unit)) return 0;
   const ownerPl = G.player.field.includes(unit) ? G.player : G.enemy;
   const hpBonus = getAuraBonus(ownerPl).hp;
-  const dealt = Math.max(0, Math.min(amount, unit.currentHp + hpBonus));
-  unit.currentHp -= amount;
+  const capped = cappedUnitDamage(unit, amount);
+  const dealt = Math.max(0, Math.min(capped, unit.currentHp + hpBonus));
+  unit.currentHp -= capped;
   const displayRemain = Math.max(0, unit.currentHp + hpBonus);
-  addLog(`「${unit.name}」に${amount}点ダメージ (残HP: ${displayRemain})`, 'damage');
+  if (capped < amount) {
+    addLog(`「${unit.name}」に${capped}点ダメージ（上限で${amount - capped}点軽減） (残HP: ${displayRemain})`, 'damage');
+  } else {
+    addLog(`「${unit.name}」に${capped}点ダメージ (残HP: ${displayRemain})`, 'damage');
+  }
   animDamage(unit); // ダメージフラッシュ
 
   // ユニット被ダメ時リスナー発火（そのユニットのオーナー側のリスナーを呼ぶ）
@@ -2760,9 +2778,11 @@ function executeAttack(atkPl, attacker, defPl, target) {
       strike(defPl, defender, atkPl, attacker, defVal);
     }
 
-    // 貫通: 超過ダメージ分だけ本体へ（必殺によるHP0化は超過に含めない）
-    if (hasPenetrate(attacker, atkPl) && dealtToDef > 0 && atkVal > defHpBefore) {
-      dealDamage(defPl, atkVal - defHpBefore);
+    // 貫通: 超過ダメージ分だけ本体へ（必殺によるHP0化は超過に含めない。
+    // ケルベロス等の上限がある場合は上限後のダメージで超過を計算する）
+    const cappedAtkVal = cappedUnitDamage(defender, atkVal);
+    if (hasPenetrate(attacker, atkPl) && dealtToDef > 0 && cappedAtkVal > defHpBefore) {
+      dealDamage(defPl, cappedAtkVal - defHpBefore);
       addLog('貫通ダメージ！', 'damage');
     }
 
