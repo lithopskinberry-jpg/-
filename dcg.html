@@ -503,6 +503,8 @@
   .info-hp        { color: var(--green); font-weight: 700; font-size: 0.9rem; min-width: 28px; }
   .info-hp.low    { color: var(--red); }
   .info-deck      { color: var(--text2); font-size: 0.68rem; }
+  .info-grave     { color: var(--text2); font-size: 0.68rem; cursor: pointer; padding: 0.15rem 0.3rem; border-radius: 4px; }
+  .info-grave:active { background: rgba(255,255,255,0.12); }
 
   /* シジルバッジ（統一） */
   .sigil-badge {
@@ -1454,7 +1456,7 @@
         <div class="mode-desc">ルームを作成して友人と対戦しよう。</div>
       </div>
     </button>
-    <div style="text-align:center;font-size:0.7rem;color:rgba(0,0,0,0.45);">Ver. 2026.12.16f</div>
+    <div style="text-align:center;font-size:0.7rem;color:rgba(0,0,0,0.45);">Ver. 2026.12.16g</div>
   </div>
 </div>
 
@@ -1590,6 +1592,7 @@
     <div class="ai-info-bar">
       <div class="info-hp" id="enemy-hp">25</div>
       <div class="info-deck">🂠 <span id="enemy-deck-count">30</span></div>
+      <div class="info-grave" id="enemy-grave" title="相手の墓地" onclick="showGraveyardModal('enemy')">🪦 <span id="enemy-grave-count">0</span></div>
       <div style="flex:1"></div>
       <div class="portrait" id="enemy-portrait">🤖</div>
       <div style="flex:1"></div>
@@ -1614,6 +1617,7 @@
       <div style="flex:1"></div>
       <div class="info-hp" id="player-hp">25</div>
       <div class="info-deck">🂠 <span id="player-deck-count">30</span></div>
+      <div class="info-grave" id="player-grave" title="自分の墓地" onclick="showGraveyardModal('player')">🪦 <span id="player-grave-count">0</span></div>
     </div>
 
     <!-- 自分の手札 -->

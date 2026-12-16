@@ -466,6 +466,7 @@ function startGame() {
       deck: makeDeck(playerDeck),
       hand: [],
       field: [],
+      graveyard: [],
       sigil: {...playerSigil},
       sigilUseCount: 0,
       sigilMaxUse: 1,
@@ -491,6 +492,7 @@ function startGame() {
       deck: buildAIDeck(aiDifficulty, aiSigil.id),
       hand: [],
       field: [],
+      graveyard: [],
       sigil: {...aiSigil},
       sigilUseCount: 0,
       sigilMaxUse: 1,
@@ -672,6 +674,68 @@ function endMulligan() {
   startTurn();
 }
 
+// ===== 墓地 =====
+// 自分・相手それぞれが墓地を持つ。トークン・コインも入り、枚数に数える。
+// 変化したカード（キメラ・豚）は変化後の姿で墓地へ。元のカードは墓地に行かない。
+// 奪ったユニットは、奪った側で破壊されれば奪った側の墓地へ。
+// バウンスで手札に戻ったカードは墓地に行かない（手札上限バーン時は行く）。
+function ensureGraveyard(pl) {
+  if (!Array.isArray(pl.graveyard)) pl.graveyard = [];
+  return pl.graveyard;
+}
+// 墓地に入る姿：定義のあるカードは素の定義に戻す（バフ・ダメージ・無効化・
+// コスト変更は持ち込まない）。キメラ等、定義のないトークンはその姿のまま。
+function graveyardEntry(card) {
+  const def = (typeof ALL_CARDS !== 'undefined' && ALL_CARDS.find(c => c.id === card.id))
+    || (typeof TOKEN_DEFS !== 'undefined' ? TOKEN_DEFS[card.id] : null);
+  if (def) return {...def, uid: card.uid, _isToken: isTokenCard(card)};
+  return {
+    id: card.id, uid: card.uid, name: card.name, type: card.type,
+    cost: card.cost !== undefined ? card.cost : 0,
+    atk: card.atk || 0, hp: card.hp || 0,
+    keyword: card.keyword || '', trigger: card.trigger || '',
+    effect: card.effect || '', aiRole: card.aiRole || '',
+    _isToken: isTokenCard(card),
+  };
+}
+function sendToGraveyard(pl, card) {
+  if (!pl || !card) return null;
+  const entry = graveyardEntry(card);
+  ensureGraveyard(pl).push(entry);
+  return entry;
+}
+function graveyardSpells(pl) {
+  return ensureGraveyard(pl).filter(c => c.type === 'スペル');
+}
+// ムニン：墓地のスペル1枚を手札へ。墓地からは除かれ、再使用後にまた墓地へ入る
+function recoverSpellFromGraveyard(pl, entry) {
+  const grave = ensureGraveyard(pl);
+  const idx = grave.indexOf(entry);
+  if (idx < 0) return false;
+  grave.splice(idx, 1);
+  if (pl.hand.length >= 7) {
+    grave.push(entry);
+    addLog(`手札上限のため「${entry.name}」を回収できなかった`, 'damage');
+    return false;
+  }
+  pl.hand.push({...entry, uid: Math.random()});
+  addLog(`${actorLabel(pl)}：墓地から「${entry.name}」を手札に加えた`, 'important');
+  return true;
+}
+// フギン：デッキの上amount枚から1枚を手札へ、残りは順序そのままデッキの下へ。
+// ログにカード名は出さない（オンラインで相手に見えないようにする）
+function resolveLookTopPick(pl, amount, picked) {
+  const n = Math.min(amount || 4, pl.deck.length);
+  const top = pl.deck.slice(0, n);
+  const idx = top.indexOf(picked);
+  if (idx < 0) return false;
+  top.splice(idx, 1);
+  pl.deck = pl.deck.slice(n).concat(top);
+  pl.hand.push(picked);
+  addLog(`${actorLabel(pl)}：デッキの上${n}枚から1枚を手札に加えた`, 'important');
+  return true;
+}
+
 function drawCard(pl) {
   if (pl.deck.length === 0) {
     // デッキ切れ：累積ダメージ
@@ -685,6 +749,7 @@ function drawCard(pl) {
   if (pl.hand.length >= 7) {
     // 手札上限：バーン（捨てる）
     const burned = pl.deck.shift();
+    sendToGraveyard(pl, burned);
     addLog(`手札上限：「${burned.name}」がバーンされた`, 'damage');
     return false;
   }
@@ -1276,6 +1341,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
             const idx = ownerPl.field.indexOf(tgt.card);
             if (idx >= 0) {
               onCardLeaveField(ownerPl, tgt.card.uid);
+              sendToGraveyard(ownerPl, tgt.card);
               triggerDeathrattle(tgt.card, ownerPl);
               ownerPl.field.splice(idx, 1);
               addLog(`「${tgt.card.name}」を${tgt.card.type === '陣地' ? '破壊' : '除去'}`, 'damage');
@@ -1294,6 +1360,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
         for (let i = 0; i < n; i++) {
           const idx = Math.floor(Math.random() * opp.hand.length);
           const discarded = opp.hand.splice(idx, 1)[0];
+          sendToGraveyard(opp, discarded);
           addLog(`${source.name}登場時：「${actorLabel(opp)}」の手札「${discarded.name}」を破棄`, 'damage');
         }
         if (n === 0) addLog(`${source.name}登場時：相手の手札がなかった`, 'damage');
@@ -1374,13 +1441,13 @@ function applyDeclaredEffect(pl, source, effect, target) {
         const allEUnits = G.enemy.field.filter(c => c.type === 'ユニット');
         const deadP = allPUnits.filter(u => !checkShield(u));
         const deadE = allEUnits.filter(u => !checkShield(u));
-        deadP.forEach(u => { onCardLeaveField(G.player, u.uid); triggerDeathrattle(u, G.player); });
-        deadE.forEach(u => { onCardLeaveField(G.enemy, u.uid); triggerDeathrattle(u, G.enemy); });
+        deadP.forEach(u => { onCardLeaveField(G.player, u.uid); sendToGraveyard(G.player, u); triggerDeathrattle(u, G.player); });
+        deadE.forEach(u => { onCardLeaveField(G.enemy, u.uid); sendToGraveyard(G.enemy, u); triggerDeathrattle(u, G.enemy); });
         if (effect.scope === 'unitsAndShrines') {
           const pShrines = G.player.field.filter(c => c.type === '陣地');
           const eShrines = G.enemy.field.filter(c => c.type === '陣地');
-          pShrines.forEach(s => onCardLeaveField(G.player, s.uid));
-          eShrines.forEach(s => onCardLeaveField(G.enemy, s.uid));
+          pShrines.forEach(s => { onCardLeaveField(G.player, s.uid); sendToGraveyard(G.player, s); });
+          eShrines.forEach(s => { onCardLeaveField(G.enemy, s.uid); sendToGraveyard(G.enemy, s); });
           G.player.field = G.player.field.filter(c => c.type !== '陣地' && !deadP.includes(c));
           G.enemy.field  = G.enemy.field.filter(c => c.type !== '陣地' && !deadE.includes(c));
           renderHand(); // 魔力の源泉などが消えた場合コスト更新
@@ -1410,6 +1477,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
             if (effect.logHit) addLog(effect.logHit.replace('{target}', ct.name).replace('{remaining}', remaining), effect.logClass || 'damage');
             if (ct.currentHp + hpBonus <= 0) {
               onCardLeaveField(opp, ct.uid);
+              sendToGraveyard(opp, ct);
               triggerDeathrattle(ct, opp);
               opp.field = opp.field.filter(c => c !== ct);
               if (effect.logKill) addLog(effect.logKill.replace('{target}', ct.name), effect.logClass || 'damage');
@@ -1431,6 +1499,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
           }
           const ownerDt = G.enemy.field.includes(dt) ? G.enemy : G.player;
           onCardLeaveField(ownerDt, dt.uid);
+          sendToGraveyard(ownerDt, dt);
           triggerDeathrattle(dt, ownerDt);
           ownerDt.field = ownerDt.field.filter(c => c !== dt);
           addLog(`「${dt.name}」を破壊`, 'damage');
@@ -1446,6 +1515,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
           if (checkShield(targetUnit)) { logSuppressed = true; break; }
           const x = Math.ceil(targetUnit.cost / 2);
           addLog(`「${targetUnit.name}」を破壊`, 'damage');
+          // キメラ化：元のカードは墓地に行かない。キメラが破壊されればキメラとして墓地へ
           onCardLeaveField(targetOwner, targetUnit.uid);
           triggerDeathrattle(targetUnit, targetOwner);
           targetOwner.field = targetOwner.field.filter(c => c !== targetUnit);
@@ -1513,6 +1583,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
           ownerPl.field.splice(idx, 1);
           const handCard = makeBouncedHandCard(targetUnit);
           if (ownerPl.hand.length >= 7) {
+            sendToGraveyard(ownerPl, handCard);
             addLog(`「${targetUnit.name}」は手札に戻ろうとしたが、手札上限のためバーンされた`, 'damage');
           } else {
             ownerPl.hand.push(handCard);
@@ -1537,6 +1608,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
             ownerPl.field = ownerPl.field.filter(c => c !== unit);
             const handCard = makeBouncedHandCard(unit);
             if (ownerPl.hand.length >= 7) {
+              sendToGraveyard(ownerPl, handCard);
               addLog(`「${unit.name}」は手札に戻ろうとしたが、手札上限のためバーンされた`, 'damage');
             } else {
               ownerPl.hand.push(handCard);
@@ -1561,7 +1633,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
         } else if (pl.hand.length > 0) {
           const discardIdx = pl.hand.reduce((mi, c, i) => c.cost < pl.hand[mi].cost ? i : mi, 0);
           addLog(`AI：「${pl.hand[discardIdx].name}」を捨てた`, 'damage');
-          pl.hand.splice(discardIdx, 1);
+          sendToGraveyard(pl, pl.hand.splice(discardIdx, 1)[0]);
         }
         break;
       }
@@ -1596,6 +1668,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
           const def = ALL_CARDS.find(c => c.id === tgt.card.id);
           if (!def) { logSuppressed = true; break; }
           if (pl.hand.length >= 7) {
+            sendToGraveyard(pl, def);
             addLog(`エコー：手札上限のため「${def.name}」のコピーがバーンされた`, 'damage');
             logSuppressed = true;
             break;
@@ -1616,6 +1689,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
           if (checkShield(targetUnit)) { logSuppressed = true; break; }
           const idx = targetOwner.field.indexOf(targetUnit);
           if (idx < 0) { logSuppressed = true; break; }
+          // 豚化：元のカードは墓地に行かない。豚が破壊されれば豚として墓地へ
           onCardLeaveField(targetOwner, targetUnit.uid);
           const pig = {
             id: (effect.token && effect.token.id) || 'tok_c102',
@@ -1644,7 +1718,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
         if (pl === G.player && G._applyingGuestAction) {
           // HostがGuest操作を適用中：選択はGuest側で行い、search-choiceで届く。
           // Host側で検証できるよう、期待するフィルタを控えておく
-          G._pendingSearch = { filter: {...effect.filter} };
+          G._pendingSearch = { kind: 'search', filter: {...effect.filter} };
           addLog('相手がデッキからカードを選んでいます', null);
         } else if (pl === G.player) {
           G.phase = 'search';
@@ -1655,6 +1729,47 @@ function applyDeclaredEffect(pl, source, effect, target) {
             ? aiChooseSearchCard(pl, opp, candidates, effect)
             : candidates[0];
           if (pick) resolveSearchPick(pl, effect, pick);
+        }
+        logSuppressed = true;
+        break;
+      }
+      case 'lookTop': {
+        // c113フギン：デッキの上4枚を見て1枚選んで手札へ、残りは下へ
+        const amount = effect.amount || 4;
+        const candidates = pl.deck.slice(0, amount);
+        if (candidates.length === 0) { logSuppressed = true; break; }
+        if (pl === G.player && G._applyingGuestAction) {
+          G._pendingSearch = { kind: 'lookTop', amount };
+          addLog('相手がデッキの上からカードを選んでいます', null);
+        } else if (pl === G.player) {
+          G.phase = 'search';
+          G.searchMode = { effect, sourceName: source ? source.name : '' };
+          showSearchModal(effect, source ? source.name : '');
+        } else {
+          const pick = (typeof aiChooseSearchCard === 'function')
+            ? aiChooseSearchCard(pl, opp, candidates, effect)
+            : candidates[0];
+          if (pick) resolveLookTopPick(pl, amount, pick);
+        }
+        logSuppressed = true;
+        break;
+      }
+      case 'recoverSpell': {
+        // c114ムニン：自分の墓地のスペル1枚を選んで手札へ（コイン含む）
+        const candidates = graveyardSpells(pl);
+        if (candidates.length === 0) { logSuppressed = true; break; }
+        if (pl === G.player && G._applyingGuestAction) {
+          G._pendingSearch = { kind: 'recoverSpell' };
+          addLog('相手が墓地からスペルを選んでいます', null);
+        } else if (pl === G.player) {
+          G.phase = 'search';
+          G.searchMode = { effect, sourceName: source ? source.name : '' };
+          showSearchModal(effect, source ? source.name : '');
+        } else {
+          const pick = (typeof aiChooseSearchCard === 'function')
+            ? aiChooseSearchCard(pl, opp, candidates, effect)
+            : candidates[0];
+          if (pick) recoverSpellFromGraveyard(pl, pick);
         }
         logSuppressed = true;
         break;
@@ -1715,6 +1830,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
   if (effect.kind === 'swapSelfStats' && source && source.currentHp <= 0 &&
       pl.field.some(c => c.uid === source.uid)) {
     onCardLeaveField(pl, source.uid);
+    sendToGraveyard(pl, source);
     pl.field = pl.field.filter(c => c.uid !== source.uid);
     addLog(`${source.name}はHP0で死亡`, 'damage');
     triggerDeathrattle(source, pl);
@@ -1800,7 +1916,10 @@ function applyCounterIfAny(pl, card) {
     return counter && counter.types.includes(card.type) && effectiveCost(card) <= counter.maxCost;
   });
   if (idx < 0) return false;
-  oppPl.field.splice(idx, 1);
+  const counterCard = oppPl.field.splice(idx, 1)[0];
+  onCardLeaveField(oppPl, counterCard.uid);
+  sendToGraveyard(oppPl, counterCard);
+  sendToGraveyard(pl, card);
   addLog(`カウンター発動！「${card.name}」を無効化`, 'important');
   // カードは手札から除去済み・マナ消費済み。返金なし（カウンターで消費される）
   G.phase = 'main';
@@ -1998,6 +2117,7 @@ function executePlayCard(pl, handIdx, target, slot) {
     const spellSnap = G._applyingGuestAction ? null : captureSpellSnapshot(card);
     animSpellCutin(card, isOppSpell ? 2100 : 700);
     applySpell(pl, card, target, isPlayer);
+    sendToGraveyard(pl, card);
 
     // 自スペル使用時リスナーを発火（ホムンクルス等）
     [...pl.spellListeners].forEach(l => l.fn());
@@ -2147,7 +2267,7 @@ function cleanDeadUnits() {
     const hpBonus = getAuraBonus(pl).hp;
     const dead = pl.field.filter(c => c.type === 'ユニット' && c.currentHp + hpBonus <= 0);
     // まずフィールドから除去してリスナー解除（スロットを空ける）
-    dead.forEach(u => onCardLeaveField(pl, u.uid));
+    dead.forEach(u => { onCardLeaveField(pl, u.uid); sendToGraveyard(pl, u); });
     pl.field = pl.field.filter(c => c.type !== 'ユニット' || c.currentHp + hpBonus > 0);
     // その後に死亡時効果発動（フィールドに空きができた後なのでトークン召喚可能）
     dead.forEach(u => triggerDeathrattle(u, pl));
@@ -2612,6 +2732,33 @@ function executeAttack(atkPl, attacker, defPl, target) {
 
 // ===== SEARCH MODAL (アリアドネの糸 / パンドラの箱) =====
 // 候補だけを同名まとめて表示する（デッキ全体は見せない）
+// 選択モーダル共通：サーチ（c103/c104）／フギン上4枚（c113）／ムニン墓地回収（c114）
+function choiceCandidates(effect) {
+  if (effect.kind === 'lookTop') return G.player.deck.slice(0, effect.amount || 4);
+  if (effect.kind === 'recoverSpell') return graveyardSpells(G.player);
+  return searchCandidates(G.player, effect);
+}
+function cardTileHtml(card, count) {
+  const kw = card.keyword ? `<div style="font-size:0.68rem;color:#e2b4ff;padding:0 4px">${card.keyword}</div>` : '';
+  const eff = card.effect ? `<div style="font-size:0.68rem;color:#aaa;padding:2px 5px 6px;line-height:1.35;text-align:left">${card.effect}</div>` : '';
+  const countBadge = count > 1
+    ? `<span style="position:absolute;top:3px;left:3px;background:rgba(0,0,0,0.72);color:#ffd76a;border-radius:999px;padding:0 6px;font-size:0.72rem;font-weight:bold">×${count}</span>`
+    : '';
+  const fallbackIcon = card.type === 'スペル' ? '✨' : card.type === '陣地' ? '🏯' : '⚔️';
+  const stats = card.type === 'ユニット' ? `<div style="font-size:0.78rem;color:#ccc">${card.atk}/${card.hp}</div>` : '';
+  return `<div style="position:relative;line-height:0">` +
+      `<img class="search-card-img" src="card/${card.id}.jpg" alt="${card.name}" ` +
+        `style="width:100%;aspect-ratio:1/1;object-fit:cover;display:block" ` +
+        `onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">` +
+      `<div style="display:none;width:100%;aspect-ratio:1/1;align-items:center;justify-content:center;font-size:2rem;background:#23233d">${fallbackIcon}</div>` +
+      countBadge +
+      `<span style="position:absolute;top:3px;right:3px;background:var(--accent,#4a6cf7);color:#fff;border-radius:50%;width:20px;height:20px;line-height:20px;font-size:0.75rem;font-weight:bold">${card.cost}</span>` +
+    `</div>` +
+    `<div style="font-weight:bold;padding:4px 4px 0;line-height:1.3">${card.name}</div>` +
+    `${stats}${kw}${eff}`;
+}
+const CARD_TILE_STYLE = 'background:#2d2d4e;border:2px solid #555;border-radius:8px;padding:0;color:#fff;cursor:pointer;width:108px;font-size:0.8rem;text-align:center;overflow:hidden;flex-shrink:0;';
+
 function showSearchModal(effect, sourceName) {
   let modal = document.getElementById('modal-search');
   if (!modal) {
@@ -2625,64 +2772,117 @@ function showSearchModal(effect, sourceName) {
       </div>`;
     document.body.appendChild(modal);
   }
-  const f = effect.filter || {};
-  const range = f.maxCost !== undefined ? `コスト${f.maxCost}以下のユニット`
-    : f.minCost !== undefined ? `コスト${f.minCost}以上のユニット` : 'ユニット';
+  let subtitle;
+  if (effect.kind === 'lookTop') {
+    subtitle = `デッキの上${Math.min(effect.amount || 4, G.player.deck.length)}枚から1枚選んでください（残りはデッキの下へ）`;
+  } else if (effect.kind === 'recoverSpell') {
+    subtitle = '墓地のスペルを1枚選んでください';
+  } else {
+    const f = effect.filter || {};
+    const range = f.maxCost !== undefined ? `コスト${f.maxCost}以下のユニット`
+      : f.minCost !== undefined ? `コスト${f.minCost}以上のユニット` : 'ユニット';
+    subtitle = `デッキから${range}を1枚選んでください`;
+  }
   document.getElementById('search-modal-title').innerHTML =
-    `${sourceName}<br><span style="font-size:0.85rem;color:#ccc;">デッキから${range}を1枚選んでください</span>`;
+    `${sourceName}<br><span style="font-size:0.85rem;color:#ccc;">${subtitle}</span>`;
   const list = document.getElementById('search-list');
   list.innerHTML = '';
-  // 同名をまとめて枚数表示、コスト順
-  const grouped = new Map();
-  searchCandidates(G.player, effect).forEach(c => {
-    if (!grouped.has(c.id)) grouped.set(c.id, {card: c, count: 0});
-    grouped.get(c.id).count++;
-  });
-  [...grouped.values()]
-    .sort((a, b) => a.card.cost - b.card.cost || a.card.name.localeCompare(b.card.name, 'ja'))
-    .forEach(({card, count}) => {
-      // 手札のように画像タイルを横並びで表示し、タップで選択する
-      const btn = document.createElement('button');
-      btn.style.cssText = 'background:#2d2d4e;border:2px solid #555;border-radius:8px;padding:0;color:#fff;cursor:pointer;width:108px;font-size:0.8rem;text-align:center;overflow:hidden;flex-shrink:0;';
-      const kw = card.keyword ? `<div style="font-size:0.68rem;color:#e2b4ff;padding:0 4px">${card.keyword}</div>` : '';
-      const eff = card.effect ? `<div style="font-size:0.68rem;color:#aaa;padding:2px 5px 6px;line-height:1.35;text-align:left">${card.effect}</div>` : '';
-      const countBadge = count > 1
-        ? `<span style="position:absolute;top:3px;left:3px;background:rgba(0,0,0,0.72);color:#ffd76a;border-radius:999px;padding:0 6px;font-size:0.72rem;font-weight:bold">×${count}</span>`
-        : '';
-      btn.innerHTML =
-        `<div style="position:relative;line-height:0">` +
-          `<img class="search-card-img" src="card/${card.id}.jpg" alt="${card.name}" ` +
-            `style="width:100%;aspect-ratio:1/1;object-fit:cover;display:block" ` +
-            `onerror="this.style.display='none';this.nextElementSibling.style.display='flex'">` +
-          `<div style="display:none;width:100%;aspect-ratio:1/1;align-items:center;justify-content:center;font-size:2rem;background:#23233d">⚔️</div>` +
-          countBadge +
-          `<span style="position:absolute;top:3px;right:3px;background:var(--accent,#4a6cf7);color:#fff;border-radius:50%;width:20px;height:20px;line-height:20px;font-size:0.75rem;font-weight:bold">${card.cost}</span>` +
-        `</div>` +
-        `<div style="font-weight:bold;padding:4px 4px 0;line-height:1.3">${card.name}</div>` +
-        `<div style="font-size:0.78rem;color:#ccc">${card.atk}/${card.hp}</div>${kw}${eff}`;
-      btn.onclick = () => completeSearchChoice(card.id);
-      list.appendChild(btn);
+  const candidates = choiceCandidates(effect);
+  let tiles;
+  if (effect.kind === 'lookTop') {
+    // 上4枚はそのままの順序で1枚ずつ表示する
+    tiles = candidates.map(card => ({card, count: 1}));
+  } else {
+    // 同名をまとめて枚数表示、コスト順
+    const grouped = new Map();
+    candidates.forEach(c => {
+      if (!grouped.has(c.id)) grouped.set(c.id, {card: c, count: 0});
+      grouped.get(c.id).count++;
     });
+    tiles = [...grouped.values()]
+      .sort((a, b) => a.card.cost - b.card.cost || a.card.name.localeCompare(b.card.name, 'ja'));
+  }
+  tiles.forEach(({card, count}) => {
+    const btn = document.createElement('button');
+    btn.style.cssText = CARD_TILE_STYLE;
+    btn.innerHTML = cardTileHtml(card, count);
+    btn.onclick = () => completeSearchChoice(card.id);
+    list.appendChild(btn);
+  });
   modal.style.display = 'flex';
 }
 
-// サーチ選択の確定（ローカル）。オンラインGuestは選択をHostへ送り、
+// 選択の確定（ローカル）。オンラインGuestは選択をHostへ送り、
 // Hostは search-choice アクションで検証して適用する
 function completeSearchChoice(cardId) {
   if (!G.searchMode) return;
   const effect = G.searchMode.effect;
-  const picked = G.player.deck.find(c => c.id === cardId && searchFilterMatch(c, effect.filter));
+  let picked = null;
+  if (effect.kind === 'lookTop') {
+    picked = G.player.deck.slice(0, effect.amount || 4).find(c => c.id === cardId);
+  } else if (effect.kind === 'recoverSpell') {
+    picked = graveyardSpells(G.player).find(c => c.id === cardId);
+  } else {
+    picked = G.player.deck.find(c => c.id === cardId && searchFilterMatch(c, effect.filter));
+  }
   if (!picked) return;
   G.searchMode = null;
   G.phase = 'main';
   const modal = document.getElementById('modal-search');
   if (modal) modal.style.display = 'none';
-  resolveSearchPick(G.player, effect, picked);
+  if (effect.kind === 'lookTop') resolveLookTopPick(G.player, effect.amount || 4, picked);
+  else if (effect.kind === 'recoverSpell') recoverSpellFromGraveyard(G.player, picked);
+  else resolveSearchPick(G.player, effect, picked);
   if (G.onlineMode && !G._applyingGuestAction) {
     if (Online.myRole === 'host') hostPushSnapshot();
-    else sendAction({ type: 'search-choice', cardId });
+    else sendAction({ type: 'search-choice', cardId, kind: effect.kind });
   }
   renderAll();
+}
+
+// ===== 墓地一覧モーダル =====
+function showGraveyardModal(side) {
+  const pl = side === 'enemy' ? G.enemy : G.player;
+  if (!pl) return;
+  const grave = ensureGraveyard(pl);
+  let modal = document.getElementById('modal-graveyard');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'modal-graveyard';
+    modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.75);display:flex;align-items:center;justify-content:center;z-index:9998;';
+    modal.innerHTML = `
+      <div style="background:#1a1a2e;border:2px solid #6b7280;border-radius:12px;padding:1rem 0.7rem;max-width:560px;width:94%;max-height:88vh;overflow-y:auto;text-align:center;">
+        <div id="graveyard-modal-title" style="font-size:1.1rem;color:#e5e7eb;margin-bottom:0.8rem;font-weight:bold;"></div>
+        <div id="graveyard-list" style="display:flex;flex-wrap:wrap;gap:0.55rem;justify-content:center;align-items:flex-start;margin-bottom:0.5rem;padding:2px;"></div>
+        <button id="graveyard-close" style="background:#374151;border:1px solid #6b7280;border-radius:6px;color:#fff;padding:0.45rem 1.4rem;cursor:pointer;font-size:0.9rem;">閉じる</button>
+      </div>`;
+    document.body.appendChild(modal);
+    modal.querySelector('#graveyard-close').onclick = () => { modal.style.display = 'none'; };
+    modal.onclick = (e) => { if (e.target === modal) modal.style.display = 'none'; };
+  }
+  document.getElementById('graveyard-modal-title').textContent =
+    `${side === 'enemy' ? '相手' : '自分'}の墓地（${grave.length}枚）`;
+  const list = document.getElementById('graveyard-list');
+  list.innerHTML = '';
+  if (grave.length === 0) {
+    list.innerHTML = '<div style="color:#9ca3af;font-size:0.9rem;padding:1rem;">墓地は空です</div>';
+  } else {
+    // 同名をまとめて枚数表示、コスト順
+    const grouped = new Map();
+    grave.forEach(c => {
+      if (!grouped.has(c.id)) grouped.set(c.id, {card: c, count: 0});
+      grouped.get(c.id).count++;
+    });
+    [...grouped.values()]
+      .sort((a, b) => a.card.cost - b.card.cost || a.card.name.localeCompare(b.card.name, 'ja'))
+      .forEach(({card, count}) => {
+        const tile = document.createElement('div');
+        tile.style.cssText = CARD_TILE_STYLE + 'cursor:default;';
+        tile.innerHTML = cardTileHtml(card, count);
+        list.appendChild(tile);
+      });
+  }
+  modal.style.display = 'flex';
 }
 
 // ===== SIGIL CHOICE MODAL (天魔の魔女：追加時・使用時の種類選択) =====

@@ -921,6 +921,10 @@ function renderAll() {
   // Deck counts
   document.getElementById('player-deck-count').textContent = G.player.deck.length;
   document.getElementById('enemy-deck-count').textContent = G.enemy.deck.length;
+  const pGraveEl = document.getElementById('player-grave-count');
+  if (pGraveEl) pGraveEl.textContent = ensureGraveyard(G.player).length;
+  const eGraveEl = document.getElementById('enemy-grave-count');
+  if (eGraveEl) eGraveEl.textContent = ensureGraveyard(G.enemy).length;
 
   // Fields
   renderField('player-field', G.player.field, true);
@@ -1226,7 +1230,7 @@ function renderHand() {
       cardEl.classList.add('targetable');
       cardEl.onclick = () => {
         addLog(`「${card.name}」を捨てた`, 'damage');
-        G.player.hand.splice(idx, 1);
+        sendToGraveyard(G.player, G.player.hand.splice(idx, 1)[0]);
         G.phase = 'main';
         G.discardMode = false;
         if (G.onlineMode && !G._applyingGuestAction) {

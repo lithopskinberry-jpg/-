@@ -49,8 +49,9 @@ function onCardEnterField(pl, bc) {
       const idx = pl.field.findIndex(c => c.uid === uid);
       if (idx < 0) return false;
       pl.hp = effect.amount;
-      pl.field.splice(idx, 1);
+      const consumed = pl.field.splice(idx, 1)[0];
       onCardLeaveField(pl, uid);
+      sendToGraveyard(pl, consumed);
       if (effect.log) addLog(effect.log, effect.logClass || 'heal');
       return true; // 敗北回避を呼び元に通知
     }});

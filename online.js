@@ -151,6 +151,7 @@ function hostStartGame(setup) {
       deck,
       hand: [],
       field: [],
+      graveyard: [],
       sigil: { ...hero },
       sigilUseCount: 0,
       sigilMaxUse: 1,

@@ -675,6 +675,19 @@ function aiCardValue(card, ai, player) {
     if (!eff || searchCandidates(ai, eff).length === 0) val -= 10;
     else if (ai.hand.length <= 3) val += 1.5;
   }
+  if (battlecryKind === 'lookTop') {
+    // フギン：デッキが残っていれば上4枚から選べる分だけ価値上昇
+    val += ai.deck.length > 0 ? 2 : -2;
+  }
+  if (battlecryKind === 'recoverSpell') {
+    // ムニン：墓地にスペルがあるとき出す価値を上げる。なければただの2/3
+    const graveSpells = (typeof graveyardSpells === 'function') ? graveyardSpells(ai) : [];
+    if (graveSpells.length > 0) {
+      val += 2 + Math.min(2, Math.max(...graveSpells.map(c => c.cost)) * 0.3);
+    } else {
+      val -= 2;
+    }
+  }
   const eotKind = (getCardEffects(card, 'eot')[0] || {}).kind;
   if (eotKind === 'sleep') {
     // アルラウネ：起きている敵がいるほど、盤面に残して眠らせる価値が高い

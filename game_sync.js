@@ -60,6 +60,7 @@ function serializeState(G) {
       deck: pl.deck.map(serializeCard),
       hand: pl.hand.map(serializeCard),
       field: pl.field.map(serializeCard),
+      graveyard: (pl.graveyard || []).map(serializeCard),
     };
   }
 
@@ -161,6 +162,7 @@ function deserializeState(snap) {
       deck:  (data.deck  || []).map(restoreCard),
       hand:  (data.hand  || []).map(restoreCard),
       field: (data.field || []).map(restoreCard),
+      graveyard: (data.graveyard || []).map(restoreCard),
       ...makeEmptyListeners(),
     };
     return pl;
@@ -541,6 +543,7 @@ async function applyGuestAction(type, payload) {
       withGuestPerspective(() => {
         if (handIdx >= 0 && handIdx < G.player.hand.length) {
           const discarded = G.player.hand.splice(handIdx, 1)[0];
+          sendToGraveyard(G.player, discarded);
           addLog(`（相手）「${discarded.name}」を捨てた`, 'damage');
           G.discardMode = false;
           G.phase = 'main';
@@ -550,10 +553,19 @@ async function applyGuestAction(type, payload) {
     }
 
     case 'search-choice': {
-      // c103/c104：Guestのサーチ選択を検証して適用する。
-      // 直前の play-card 適用で控えたフィルタと、Guestのデッキ実在を確認する
+      // c103/c104サーチ／c113フギン／c114ムニン：Guestの選択を検証して適用する。
+      // 直前の play-card 適用で控えた期待値と、Guest側の実在を確認する
       const pending = G._pendingSearch;
-      if (pending && pending.filter) {
+      if (pending && pending.kind === 'lookTop') {
+        const amount = pending.amount || 4;
+        const picked = G.enemy.deck.slice(0, amount).find(c => c.id === payload.cardId);
+        if (picked) resolveLookTopPick(G.enemy, amount, picked);
+        G._pendingSearch = null;
+      } else if (pending && pending.kind === 'recoverSpell') {
+        const picked = graveyardSpells(G.enemy).find(c => c.id === payload.cardId);
+        if (picked) recoverSpellFromGraveyard(G.enemy, picked);
+        G._pendingSearch = null;
+      } else if (pending && pending.filter) {
         const idx = G.enemy.deck.findIndex(c =>
           c.id === payload.cardId && searchFilterMatch(c, pending.filter));
         if (idx >= 0) {
