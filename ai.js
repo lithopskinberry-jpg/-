@@ -131,6 +131,7 @@ function aiAct() {
     }
     cleanDeadUnits();
     checkHp(player);
+    aiApplyFortunaEcho(ai, player, hp);
     renderSigilResult(sigilSnap); // シジル結果をその場で再描画＋数字／フラッシュ
     if (G.gameOver) { document.getElementById('ai-thinking').style.display = 'none'; return; }
     setTimeout(aiAct, 600);
@@ -173,6 +174,50 @@ function aiAct() {
   setTimeout(() => {
     if (!G.gameOver) aiEndTurn();
   }, 500);
+}
+
+
+// フォルトゥナ c111：AIがシジルを使った後、場のフォルトゥナ数だけ同じシジルを複製発動する
+// 対象はそのつど選び直す（0コスト・回数不消費）
+function aiApplyFortunaEcho(ai, player, hp) {
+  let remaining = fortunaCount(ai);
+  while (remaining-- > 0 && !G.gameOver) {
+    let target = null;
+    switch (hp.id) {
+      case 'burn': {
+        const weak = player.field.filter(c => c.type === 'ユニット').sort((a,b) => a.currentHp - b.currentHp)[0];
+        target = weak && weak.currentHp <= 1 ? {type:'unit', card: weak} : {type:'face'};
+        break;
+      }
+      case 'buff': {
+        const strongest = ai.field.filter(c => c.type === 'ユニット').sort((a,b) => b.currentAtk - a.currentAtk)[0];
+        if (strongest) target = {type:'unit', card: strongest, isAlly: true};
+        break;
+      }
+      case 'debuff': {
+        const strong = player.field.filter(c => c.type === 'ユニット' && c.currentAtk > 0).sort((a,b) => b.currentAtk - a.currentAtk)[0];
+        if (strong) target = {type:'unit', card: strong};
+        break;
+      }
+      case 'heal': target = {type:'ally'}; break;
+    }
+    switch (hp.id) {
+      case 'burn':
+        if (target && target.type === 'unit') dealDamageToUnit(target.card, 1);
+        else dealDamage(player, 1);
+        addLog('AIフォルトゥナ複製：焦熱', 'damage'); break;
+      case 'mid':
+        if (ai.field.length >= FIELD_SLOTS) return;
+        spawnToken(ai, {id:'tok_mid', name:'フェアリー', type:'ユニット', cost:1, atk:1, hp:1, keyword:'', trigger:'', effect:''});
+        addLog('AIフォルトゥナ複製：召喚','important'); break;
+      case 'draw': drawCard(ai); addLog('AIフォルトゥナ複製：叡智','important'); break;
+      case 'heal': applyHeal(ai, 2, null); addLog('AIフォルトゥナ複製：治癒','heal'); break;
+      case 'buff': if (target && target.card) target.card.currentAtk++; addLog('AIフォルトゥナ複製：鼓舞','heal'); break;
+      case 'debuff': if (target && target.card) applyDebuffToUnit(target.card, -1, 0); addLog('AIフォルトゥナ複製：衰弱','damage'); break;
+    }
+    cleanDeadUnits();
+    checkHp(player);
+  }
 }
 
 // コイン（後攻補正）を使うべきか：マナ+1で新たに出せるカードがある、
@@ -501,6 +546,13 @@ function aiCardValue(card, ai, player) {
     if (unitCount === 0) val -= 10; // 場が空なら事実上封印
   }
 
+  // sigilSynergy（フォルトゥナ）：出したターンにシジルも使えるマナが残るなら価値上昇
+  if (role === 'sigilSynergy') {
+    const sigilCost = Math.max(0, 2 - (ai.sigilDiscount || 0));
+    if (ai.sigilUseCount < ai.sigilMaxUse && ai.mana - effectiveCost(card) >= sigilCost) val += 3;
+    else val += 1;
+  }
+
   // finisher：相手HPが15以下なら価値上昇
   if (role === 'finisher' && player.hp <= 15) val += 3;
 
@@ -762,7 +814,9 @@ function aiActNormal(difficulty) {
     // 天魔の魔女でシジル追加済みなら状況で種類を選ぶ
     const allChoice = (ai.extraSigils || []).length > 0 ? aiChooseSigilUse(ai, player, difficulty) : null;
     // Hard: シジルの使いどころを盤面で判断する（skipなら攻撃フェーズへ）
-    const hardSigil = (!allChoice && isHard) ? aiHardSigilTarget(ai, player) : null;
+    let hardSigil = (!allChoice && isHard) ? aiHardSigilTarget(ai, player) : null;
+    // フォルトゥナ在場時は複製分も含めてシジル価値が高いので温存しない
+    if (hardSigil && hardSigil.skip && fortunaCount(ai) > 0) hardSigil = null;
     if (allChoice) {
       hp = allChoice.hp;
       target = allChoice.target;
@@ -821,6 +875,7 @@ function aiActNormal(difficulty) {
     }
     cleanDeadUnits();
     checkHp(player);
+    aiApplyFortunaEcho(ai, player, hp);
     renderSigilResult(sigilSnap); // シジル結果をその場で再描画＋数字／フラッシュ
     if (G.gameOver) { document.getElementById('ai-thinking').style.display = 'none'; return; }
     setTimeout(() => aiActNormal(difficulty), 600);

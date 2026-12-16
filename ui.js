@@ -1656,6 +1656,8 @@ document.addEventListener('DOMContentLoaded', () => {
     G.placeSelect = null;
     G.sigilPlaceSelect = null;
     G.pendingSigilId = null;
+    G.pendingSigilEcho = false;
+    G.sigilEchoQueue = 0; // 複製分キャンセル：残りの複製は打ち切り（元の使用は成立済み）
     clearTargetPrompt();
     document.getElementById('card-confirm-bar').classList.remove('active');
     renderAll();

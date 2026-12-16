@@ -2732,8 +2732,15 @@ function currentSigilId() {
   return G.pendingSigilId || (G.player.sigil || selectedSigil).id;
 }
 
+// フォルトゥナ c111：場にいる数だけシジル使用時に複製発動する
+function fortunaCount(pl) {
+  return (pl.field || []).filter(c =>
+    c.aiRole === 'sigilSynergy' && c.type === 'ユニット' && c.effect !== '【無効化済み】').length;
+}
+
 function useSigil() {
   if (!G.isPlayerTurn || G.gameOver) return;
+  if ((G.sigilEchoQueue || 0) > 0) return; // 複製発動の対象選択中
   if (G.player.sigilUseCount >= G.player.sigilMaxUse) return;
   const cost = getSigilCost();
   if (G.player.mana < cost) return;
@@ -2747,7 +2754,8 @@ function useSigil() {
   proceedSigil(G.player.sigil);
 }
 
-function proceedSigil(hp) {
+function proceedSigil(hp, opts) {
+  const echo = !!(opts && opts.echo); // フォルトゥナ複製発動（0コスト・回数不消費）
   const needsTarget = ['burn', 'heal', 'buff', 'debuff'].includes(hp.id);
 
   if (hp.id === 'mid') {
@@ -2755,12 +2763,14 @@ function proceedSigil(hp) {
     if (G.player.field.length >= FIELD_SLOTS) {
       document.getElementById('ctrl-status').textContent = 'フィールドが満員です';
       document.getElementById('ctrl-status').style.color = 'var(--gold)';
+      if (echo) G.sigilEchoQueue = 0; // 複製分は満員で不発（残りも打ち切り）
       return;
     }
     G.phase = 'sigil-place-select';
-    G.sigilPlaceSelect = { sigilId: hp.id };
+    G.sigilPlaceSelect = { sigilId: hp.id, echo };
     G.selectedCard = null;
-    document.getElementById('ctrl-status').textContent = '召喚する枠を選択（召喚）';
+    document.getElementById('ctrl-status').textContent =
+      echo ? '召喚する枠を選択（フォルトゥナ複製：召喚）' : '召喚する枠を選択（召喚）';
     document.getElementById('ctrl-status').style.color = 'var(--gold)';
     setCancelTargetVisible(true);
     renderAll();
@@ -2769,44 +2779,56 @@ function proceedSigil(hp) {
 
   if (needsTarget) {
     G.pendingSigilId = hp.id;
+    G.pendingSigilEcho = echo;
     G.phase = 'hero-targeting';
     G.selectedCard = null;
-    document.getElementById('ctrl-status').textContent = `シジル対象を選択 (${hp.name})`;
+    document.getElementById('ctrl-status').textContent =
+      echo ? `シジル対象を選択 (フォルトゥナ複製：${hp.name})` : `シジル対象を選択 (${hp.name})`;
     document.getElementById('ctrl-status').style.color = 'var(--gold)';
     setCancelTargetVisible(true);
     renderAll();
     return;
   }
 
-  executeSigil(null, hp);
+  executeSigil(null, hp, undefined, { echo });
 }
 
 // 召喚シジルの枠選択：タップした空き枠にフェアリーを召喚して確定する
 function chooseSigilPlacementSlot(slot) {
   if (G.phase !== 'sigil-place-select' || !G.sigilPlaceSelect) return;
   const hp = SIGIL_LIST.find(s => s.id === G.sigilPlaceSelect.sigilId) || G.player.sigil;
+  const echo = !!G.sigilPlaceSelect.echo;
   G.sigilPlaceSelect = null;
-  executeSigil(null, hp, slot);
+  executeSigil(null, hp, slot, { echo });
 }
 
-function executeSigil(target, sigilOverride, slot) {
+function executeSigil(target, sigilOverride, slot, opts) {
   const hp = sigilOverride
     || SIGIL_LIST.find(s => s.id === G.pendingSigilId)
     || G.player.sigil;
+  const echo = !!(opts && opts.echo) || !!G.pendingSigilEcho;
   G.pendingSigilId = null;
+  G.pendingSigilEcho = false;
   const onlineAction = buildOnlineAction('use-sigil', target,
-    hp.id === 'mid' ? { sigilId: hp.id, slot } : { sigilId: hp.id });
+    hp.id === 'mid' ? { sigilId: hp.id, slot, echo } : { sigilId: hp.id, echo });
   const sigilSnap = captureSigilSnapshot(G.player, G.enemy, target);
-  G.player.mana -= getSigilCost();
-  G.player.sigilUseCount++;
+  if (!echo) {
+    G.player.mana -= getSigilCost();
+    G.player.sigilUseCount++;
+  }
+  const logPrefix = echo ? 'フォルトゥナ複製：シジル発動：' : 'シジル発動：';
 
   // 対象制限：マイナス効果（焦熱・衰弱）は相手側のみ、回復・バフ（治癒・鼓舞）は自軍側のみ
   const refundSigil = () => {
-    G.player.mana += getSigilCost();
-    G.player.sigilUseCount--;
+    if (!echo) {
+      G.player.mana += getSigilCost();
+      G.player.sigilUseCount--;
+    }
     G.phase = 'main';
     clearTargetPrompt();
     renderAll();
+    // 複製分の無効対象は複製を失わず対象選択に戻る（キャンセルで打ち切り可）
+    if (echo && (G.sigilEchoQueue || 0) > 0 && !G.gameOver) proceedSigil(hp, { echo: true });
   };
   const targetInEnemy = target && target.card && G.enemy.field.includes(target.card);
   const targetInAlly = target && target.card && G.player.field.includes(target.card);
@@ -2817,33 +2839,33 @@ function executeSigil(target, sigilOverride, slot) {
       else if (targetInEnemy) { dealDamageToUnit(target.card, 1); }
       else if (target && target.card) { refundSigil(); return; }
       else dealDamage(G.enemy, 1);
-      addLog('シジル発動：焦熱', 'damage');
+      addLog(logPrefix + '焦熱', 'damage');
       break;
     case 'mid':
       if (G.player.field.length >= FIELD_SLOTS) { refundSigil(); return; }
       spawnToken(G.player, {id:'tok_mid', name:'フェアリー', type:'ユニット', cost:1, atk:1, hp:1, keyword:'', trigger:'', effect:''}, slot);
-      addLog('シジル発動：召喚', 'important');
+      addLog(logPrefix + '召喚', 'important');
       break;
     case 'draw':
       drawCard(G.player);
-      addLog('シジル発動：叡智', 'important');
+      addLog(logPrefix + '叡智', 'important');
       break;
     case 'heal':
       if (target && target.type === 'ally') applyHeal(G.player, 2, null);
       else if (targetInAlly) target.card.currentHp = Math.min(target.card.hp, target.card.currentHp + 2);
       else if (target && target.card) { refundSigil(); return; }
       else applyHeal(G.player, 2, null);
-      addLog('シジル発動：治癒', 'heal');
+      addLog(logPrefix + '治癒', 'heal');
       break;
     case 'buff':
       if (!targetInAlly) { refundSigil(); return; }
       target.card.currentAtk++;
-      addLog('シジル発動：鼓舞', 'heal');
+      addLog(logPrefix + '鼓舞', 'heal');
       break;
     case 'debuff':
       if (!targetInEnemy) { refundSigil(); return; }
       applyDebuffToUnit(target.card, -1, 0);
-      addLog('シジル発動：衰弱', 'damage');
+      addLog(logPrefix + '衰弱', 'damage');
       break;
   }
 
@@ -2861,4 +2883,11 @@ function executeSigil(target, sigilOverride, slot) {
     }
   }
   renderSigilResult(sigilSnap);
+
+  // フォルトゥナ複製：通常使用なら場のフォルトゥナ数だけ、複製なら残り-1
+  if (!echo) G.sigilEchoQueue = fortunaCount(G.player);
+  else G.sigilEchoQueue = Math.max(0, (G.sigilEchoQueue || 0) - 1);
+  if (G.sigilEchoQueue > 0 && !G.gameOver) {
+    proceedSigil(hp, { echo: true });
+  }
 }

@@ -454,7 +454,7 @@ async function applyGuestAction(type, payload) {
     }
 
     case 'use-sigil': {
-      const { sigilId, targetType, targetSide, targetIdx, slot } = payload;
+      const { sigilId, targetType, targetSide, targetIdx, slot, echo } = payload;
       withGuestPerspective(() => {
         const target = resolveTarget(targetType, targetSide, targetIdx, null, true);
         // G.playerがguest（反転済み）。選んだ種類は、天魔の魔女で全シジル追加済みの場合のみ自分のシジル以外を許可
@@ -470,13 +470,16 @@ async function applyGuestAction(type, payload) {
           : hp.id === 'buff' ? targetInAlly
           : true;
         if (!targetOk) return;
-        const cost = Math.max(0, 2 - (G.player.sigilDiscount || 0));
+        // フォルトゥナ複製：Guestの場にフォルトゥナがいる場合のみ、0コスト・回数不消費で許可
+        if (echo && fortunaCount(G.player) === 0) return;
+        const cost = echo ? 0 : Math.max(0, 2 - (G.player.sigilDiscount || 0));
         if (G.player.mana < cost) return;
-        if (G.player.sigilUseCount >= G.player.sigilMaxUse) return;
+        if (!echo && G.player.sigilUseCount >= G.player.sigilMaxUse) return;
         // 召喚シジルで盤面満員なら消費なしで拒否（Guest側も無消費で止まる仕様）
         if (hp.id === 'mid' && G.player.field.length >= FIELD_SLOTS) return;
         G.player.mana -= cost;
-        G.player.sigilUseCount++;
+        if (!echo) G.player.sigilUseCount++;
+        const logPrefix = echo ? '（相手）フォルトゥナ複製：シジル発動：' : '（相手）シジル発動：';
 
         // executeSigilのロジックをここに直接実装
         switch (hp.id) {
@@ -484,28 +487,28 @@ async function applyGuestAction(type, payload) {
             if (target && target.type === 'face') dealDamage(G.enemy, 1);
             else if (targetInEnemy) dealDamageToUnit(target.card, 1);
             else dealDamage(G.enemy, 1);
-            addLog('（相手）シジル発動：焦熱', 'damage');
+            addLog(logPrefix + '焦熱', 'damage');
             break;
           case 'mid':
             // Guestが選んだ枠に召喚。枠が埋まっていれば左端の空き枠へフォールバック
             spawnToken(G.player, { id:'tok_mid', name:'フェアリー', type:'ユニット', cost:1, atk:1, hp:1, keyword:'', trigger:'', effect:'' }, slot);
-            addLog('（相手）シジル発動：召喚', 'important');
+            addLog(logPrefix + '召喚', 'important');
             break;
           case 'draw':
             drawCard(G.player);
-            addLog('（相手）シジル発動：叡智', 'important');
+            addLog(logPrefix + '叡智', 'important');
             break;
           case 'heal':
             if (target && target.type === 'ally') applyHeal(G.player, 2, null);
             else if (targetInAlly) target.card.currentHp = Math.min(target.card.hp, target.card.currentHp + 2);
             else applyHeal(G.player, 2, null);
-            addLog('（相手）シジル発動：治癒', 'heal');
+            addLog(logPrefix + '治癒', 'heal');
             break;
           case 'buff':
-            if (targetInAlly) { target.card.currentAtk++; addLog('（相手）シジル発動：鼓舞', 'heal'); }
+            if (targetInAlly) { target.card.currentAtk++; addLog(logPrefix + '鼓舞', 'heal'); }
             break;
           case 'debuff':
-            if (targetInEnemy) { applyDebuffToUnit(target.card, -1, 0); addLog('（相手）シジル発動：衰弱', 'damage'); }
+            if (targetInEnemy) { applyDebuffToUnit(target.card, -1, 0); addLog(logPrefix + '衰弱', 'damage'); }
             break;
         }
         cleanDeadUnits();
