@@ -740,10 +740,15 @@ function drawCard(pl) {
   if (pl.deck.length === 0) {
     // デッキ切れ：累積ダメージ
     pl.deckOutCount = (pl.deckOutCount || 0) + 1;
-    const dmg = pl.deckOutCount;
+    const dmg = reducedPlayerDamage(pl, pl.deckOutCount);
     pl.hp -= dmg;
     addLog(`デッキ切れ：${dmg}点ダメージ（累計${pl.deckOutCount}回）`, 'damage');
     checkHp(pl);
+    // 被ダメ時リスナーは実ダメージがあるときだけ（dealDamageと整合）
+    if (dmg > 0 && !G.gameOver) {
+      [...pl.damagedListeners].forEach(l => l.fn());
+      cleanDeadUnits();
+    }
     return false;
   }
   if (pl.hand.length >= 7) {
@@ -824,6 +829,21 @@ function getAuraBonus(pl) {
     });
   });
   return {atk, hp, penetrate};
+}
+
+// マナシールド等：プレイヤーが受けるダメージの軽減量（複数枚で重なる。無効化済みは数えない）
+function playerDamageReduction(pl) {
+  if (!pl || !pl.field) return 0;
+  return pl.field.reduce((sum, c) => {
+    if (c.effect === '【無効化済み】') return sum;
+    return sum + getCardEffects(c, 'aura')
+      .filter(e => e.kind === 'damageReduction')
+      .reduce((s, e) => s + (e.amount || 0), 0);
+  }, 0);
+}
+// 軽減後の実ダメージ（0未満にはならない）
+function reducedPlayerDamage(pl, amount) {
+  return Math.max(0, amount - playerDamageReduction(pl));
 }
 
 // ユニットが貫通を持つか（自身のキーワード or 騒乱スタンピードオーラ）
@@ -1385,6 +1405,25 @@ function applyDeclaredEffect(pl, source, effect, target) {
         pl.hp = Math.min(cap, pl.hp * 2);
         pl.maxHp = Math.min(cap, Math.max(pl.maxHp, pl.hp));
         logHp = pl.hp;
+        break;
+      }
+      case 'upkeep': {
+        // マナシールド維持費：ターン開始時（マナ回復後）に支払う。
+        // 払えなければその陣地は破壊され墓地へ。
+        const cost = effect.amount || 1;
+        if (pl.mana >= cost) {
+          pl.mana -= cost;
+          addLog(`${source ? source.name : '陣地'}維持費：マナを${cost}消費した`, null);
+        } else if (source) {
+          const idx = pl.field.findIndex(c => c.uid === source.uid);
+          if (idx >= 0) {
+            onCardLeaveField(pl, source.uid);
+            sendToGraveyard(pl, source);
+            pl.field.splice(idx, 1);
+            addLog(`${source.name}：維持費を払えず破壊された`, 'damage');
+          }
+        }
+        logSuppressed = true;
         break;
       }
       case 'maxMana':
@@ -2192,16 +2231,24 @@ function applyHeal(pl, amount, source) {
   [...pl.healListeners].forEach(l => l.fn());
 }
 
+// プレイヤーへのダメージ共通経路。マナシールド等の軽減をここで一括適用し、
+// 軽減後の実ダメージを返す。被ダメ時リスナー（メガイラ等）は
+// 実ダメージが1以上のときだけ発火する。
 function dealDamage(pl, amount) {
-  pl.hp -= amount;
-  addLog(`${actorLabel(pl)}に${amount}点ダメージ`, 'damage');
+  const actual = reducedPlayerDamage(pl, amount);
+  pl.hp -= actual;
+  if (actual < amount) {
+    addLog(`${actorLabel(pl)}に${actual}点ダメージ（マナシールドで${amount - actual}点軽減）`, 'damage');
+  } else {
+    addLog(`${actorLabel(pl)}に${actual}点ダメージ`, 'damage');
+  }
   checkHp(pl);
 
-  // 被ダメ時リスナー発火
-  if (amount > 0 && !G.gameOver) {
+  if (actual > 0 && !G.gameOver) {
     [...pl.damagedListeners].forEach(l => l.fn());
     cleanDeadUnits();
   }
+  return actual;
 }
 
 // 障壁チェック：不利益なダメージ・効果を受ける前に呼ぶ（発生源は問わない）。
@@ -2664,10 +2711,11 @@ function executeAttack(atkPl, attacker, defPl, target) {
   const atkVal = attacker.currentAtk + atkBonus.atk;
 
   if (target.type === 'face') {
-    const dealtFace = Math.max(0, Math.min(atkVal, defPl.hp));
-    dealDamage(defPl, atkVal);
-    addLog(`「${attacker.name}」がリーダーに${atkVal}点攻撃`, 'damage');
-    // ドレイン：実際に与えたダメージ分だけ回復（オーバーキル分は回復しない）
+    const hpBefore = defPl.hp;
+    const actualFace = dealDamage(defPl, atkVal);
+    addLog(`「${attacker.name}」がリーダーに${actualFace}点攻撃`, 'damage');
+    // ドレイン：軽減後の実ダメージ分だけ回復（オーバーキル分は回復しない）
+    const dealtFace = Math.max(0, Math.min(actualFace, hpBefore));
     if (attacker.keyword.includes('ドレイン') && dealtFace > 0) applyHeal(atkPl, dealtFace, attacker);
 
   } else if (target.type === 'unit') {

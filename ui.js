@@ -99,7 +99,7 @@ function dragAttackCanStart(card) {
 }
 // info: {type:'face'} または {type:'unit', defVal, defHp, atkHp, lethal}
 function dragAttackPreviewText(atkVal, info) {
-  if (info.type === 'face') return `本体に ${atkVal} ダメージ`;
+  if (info.type === 'face') return `本体に ${info.faceDamage != null ? info.faceDamage : atkVal} ダメージ`;
   let s = `与ダメージ ${atkVal} ／ 反撃 ${info.defVal}`;
   if (info.lethal) s += '（撃破）';
   else if (info.atkHp != null && info.defVal >= info.atkHp) s += '（返り討ち注意）';
@@ -235,7 +235,7 @@ function updateDragAttack(e) {
     const atkVal = displayAtk(attacker, G.player);
     let info;
     if (hit.target.type === 'face') {
-      info = { type: 'face' };
+      info = { type: 'face', faceDamage: reducedPlayerDamage(G.enemy, atkVal) };
     } else {
       const def = hit.target.card;
       info = {

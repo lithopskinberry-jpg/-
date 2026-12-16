@@ -439,7 +439,7 @@ function getDeclaredAITarget(card, ai, player, difficulty) {
     }
     case 'lethalFaceOrNull': {
       const fieldAtk = ai.field.filter(c => c.type === 'ユニット').reduce((sum, u) => sum + u.currentAtk, 0);
-      return (fieldAtk + effect.amount >= player.hp) ? {type: 'face'} : null;
+      return (fieldAtk + reducedPlayerDamage(player, effect.amount) >= player.hp) ? {type: 'face'} : null;
     }
     default:
       return {type: 'face'};
@@ -551,6 +551,19 @@ function aiCardValue(card, ai, player) {
     const sigilCost = Math.max(0, 2 - (ai.sigilDiscount || 0));
     if (ai.sigilUseCount < ai.sigilMaxUse && ai.mana - effectiveCost(card) >= sigilCost) val += 3;
     else val += 1;
+  }
+
+  // manaShield（マナシールド）：維持費が毎ターン1マナかかるので序盤は重い。
+  // 自HPが低い・相手盤面の打点が高いほど価値上昇。2枚目は割引。
+  if (role === 'manaShield') {
+    const enemyAtk = player.field.filter(c => c.type === 'ユニット')
+      .reduce((s, u) => s + Math.max(0, u.currentAtk), 0);
+    if (ai.maxMana <= 3) val -= 3;
+    else if (ai.maxMana <= 5) val -= 1;
+    if (ai.hp <= 10) val += 3;
+    else if (ai.hp <= 15) val += 1.5;
+    val += Math.min(3, enemyAtk * 0.4);
+    if (playerDamageReduction(ai) > 0) val -= 2;
   }
 
   // finisher：相手HPが15以下なら価値上昇
@@ -755,7 +768,7 @@ function aiNormalAttack(attacker, ai, player) {
   const enemies = player.field.filter(c => c.type === 'ユニット');
 
   // 相手HPがatr以下→顔面
-  if (player.hp <= attacker.currentAtk) return { type:'face' };
+  if (player.hp <= reducedPlayerDamage(player, attacker.currentAtk + getAuraBonus(ai).atk)) return { type:'face' };
 
   // 回復バフユニット(c30)は育てるためになるべく生存優先→強い相手ユニットに踏まれる前に除去
   const threatToMe = enemies.filter(e =>
@@ -983,7 +996,8 @@ function aiHardFaceDamage(ai, player) {
   return ai.field
     .filter(c => c.type === 'ユニット' && !c.sleeping && !c.hasAttacked)
     .filter(c => !hasGuard || (c.keyword || '').includes('隠密'))
-    .reduce((s, u) => s + Math.max(0, u.currentAtk + aura.atk), 0);
+    // マナシールド軽減は攻撃ごとに効くので、1体ずつ引いてから合計する
+    .reduce((s, u) => s + reducedPlayerDamage(player, Math.max(0, u.currentAtk + aura.atk)), 0);
 }
 
 // 本体リーサルが確定しているか（攻撃＋焦熱シジル込み）
@@ -993,7 +1007,7 @@ function aiHardHasFaceLethal(ai, player) {
   const sigilCost = Math.max(0, 2 - (ai.sigilDiscount || 0));
   if (ai.sigil && (ai.sigil.id === 'burn' || (ai.extraSigils || []).includes('burn'))
       && ai.sigilUseCount < ai.sigilMaxUse && ai.mana >= sigilCost) {
-    dmg += 1;
+    dmg += reducedPlayerDamage(player, 1);
   }
   return dmg >= player.hp;
 }
@@ -1008,10 +1022,15 @@ function aiHardBoardPressure(ai, player) {
     .reduce((sum, u) => sum + Math.max(0, u.currentAtk + aura.atk), 0);
   // 自分に守護がいれば本体への打点は大きく減る（隠密は無視して通る）
   const myGuard = ai.field.some(c => c.type === 'ユニット' && (c.keyword || '').includes('守護'));
-  const faceIncoming = myGuard
+  const faceIncomingRaw = myGuard
     ? enemyUnits.filter(u => (u.keyword || '').includes('隠密'))
         .reduce((sum, u) => sum + Math.max(0, u.currentAtk + aura.atk), 0)
     : incoming;
+  // 自分のマナシールド軽減は攻撃ごとに効く近似として、攻撃者数分だけ引く
+  const faceAttackers = myGuard
+    ? enemyUnits.filter(u => (u.keyword || '').includes('隠密')).length
+    : enemyUnits.length;
+  const faceIncoming = Math.max(0, faceIncomingRaw - playerDamageReduction(ai) * faceAttackers);
   const ratio = ai.hp > 0 ? faceIncoming / ai.hp : 1;
   return {enemyCount: enemyUnits.length, incoming, faceIncoming, ratio};
 }
@@ -1025,10 +1044,11 @@ function aiHardAttackScore(attacker, ai, player, target) {
   const boardOriented = ai.sigil && (ai.sigil.id === 'heal' || ai.sigil.id === 'buff');
 
   if (target.type === 'face') {
-    if (atkVal >= player.hp) return 1000; // リーサル
+    const faceDmg = reducedPlayerDamage(player, atkVal);
+    if (faceDmg >= player.hp) return 1000; // リーサル
     // 本体圧力：相手HPが低いほど価値が上がる
     const pressure = player.hp <= 10 ? 1.6 : player.hp <= 15 ? 1.25 : 1.0;
-    let score = atkVal * pressure;
+    let score = faceDmg * pressure;
     if (aggressive) score *= 1.15;
     if (boardOriented) score *= 0.9;
     // 相手盤面の打点で次ターンに死ぬ圏内なら、リーサル／詰め切れる場面を除き
@@ -1037,7 +1057,7 @@ function aiHardAttackScore(attacker, ai, player, target) {
     if (bp.ratio >= 1 && player.hp > 10) score *= 0.7;
     else if (bp.ratio >= 0.6 && player.hp > 12) score *= 0.85;
     // ドレインで回復できるなら追加価値（実ダメージ分のみ）
-    if ((attacker.keyword || '').includes('ドレイン')) score += Math.min(atkVal, player.hp, ai.maxHp - ai.hp) * 0.5;
+    if ((attacker.keyword || '').includes('ドレイン')) score += Math.min(faceDmg, player.hp, ai.maxHp - ai.hp) * 0.5;
     return score;
   }
 
@@ -1292,13 +1312,14 @@ function aiChooseSigilUse(ai, player, difficulty) {
   };
 
   // 焦熱：リーサル最優先、次に1点で倒せる価値の高い敵、なければ本体圧力
-  if (player.hp <= 1) add('burn', 100, {type:'face'});
+  // マナシールドで0になる本体焦熱は打たない
+  if (player.hp <= reducedPlayerDamage(player, 1)) add('burn', 100, {type:'face'});
   const killable = enemyUnits
     .filter(u => u.currentHp + getAuraBonus(player).hp <= 1
       && !(u.keyword?.includes('障壁') && !u.shieldBroken))
     .sort((a,b) => aiUnitValue(b, player) - aiUnitValue(a, player))[0];
   if (killable) add('burn', 6 + aiUnitValue(killable, player), {type:'unit', card: killable});
-  add('burn', player.hp <= 10 ? 4 : 2.2, {type:'face'});
+  if (reducedPlayerDamage(player, 1) > 0) add('burn', player.hp <= 10 ? 4 : 2.2, {type:'face'});
 
   // 叡智：手札が薄いほど優先（常に使える保険）
   if (ai.deck.length > 0) add('draw', ai.hand.length <= 2 ? 5 : ai.hand.length <= 4 ? 3.5 : 2, null);
@@ -1342,7 +1363,7 @@ function aiHardSigilTarget(ai, player) {
   switch (id) {
     case 'burn': {
       // リーサルに届くなら本体
-      if (aiHardFaceDamage(ai, player) + 1 >= player.hp) return {target: {type: 'face'}};
+      if (aiHardFaceDamage(ai, player) + reducedPlayerDamage(player, 1) >= player.hp) return {target: {type: 'face'}};
       // 1点で倒せる価値の高い敵（守護優先）を処理する
       const killable = enemyUnits
         .filter(u => u.currentHp + getAuraBonus(player).hp <= 1
@@ -1351,7 +1372,12 @@ function aiHardSigilTarget(ai, player) {
       if (killable && aiUnitValue(killable, player) >= 2.5) {
         return {target: {type: 'unit', card: killable}};
       }
-      // 守護のHPを削ってトレードを有利にする場合のみユニットへ、それ以外は本体圧力
+      // 本体焦熱がマナシールドで0になるなら、ユニットへ回すか温存する
+      if (reducedPlayerDamage(player, 1) <= 0) {
+        const t = enemyUnits.filter(u => !(u.keyword?.includes('障壁') && !u.shieldBroken))
+          .sort((a, b) => aiUnitValue(b, player) - aiUnitValue(a, player))[0];
+        return t ? {target: {type: 'unit', card: t}} : {skip: true};
+      }
       return {target: {type: 'face'}};
     }
     case 'mid':
