@@ -233,67 +233,6 @@
     flex-shrink: 0;
   }
 
-  /* ========== HERO SELECT ========== */
-  #screen-hero {
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    background: radial-gradient(ellipse at center, #1a2a5a 0%, #0a0e1a 70%);
-  }
-
-  #screen-hero h1 {
-    font-family: 'Cinzel', serif;
-    font-size: 2.5rem;
-    letter-spacing: 0.2em;
-    color: var(--gold);
-    text-shadow: 0 0 30px rgba(201,168,76,0.5);
-    margin-bottom: 0.5rem;
-  }
-
-  #screen-hero p { color: var(--text2); margin-bottom: 2.5rem; font-size: 0.9rem; }
-
-  .hero-grid {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 1rem;
-    max-width: 700px;
-    width: 90%;
-  }
-
-  .hero-card {
-    background: var(--card-bg);
-    border: 1px solid var(--card-border);
-    border-radius: 8px;
-    padding: 1.2rem;
-    cursor: pointer;
-    transition: all 0.2s;
-    text-align: center;
-  }
-
-  .hero-card:hover { border-color: var(--accent); box-shadow: 0 0 20px rgba(74,158,255,0.3); transform: translateY(-2px); }
-  .hero-card.selected { border-color: var(--gold); box-shadow: 0 0 25px rgba(201,168,76,0.4); }
-
-  .hero-card .hero-icon { font-size: 2rem; margin-bottom: 0.5rem; }
-  .hero-card .hero-name { font-weight: 700; font-size: 1rem; color: var(--gold); }
-  .hero-card .hero-desc { font-size: 0.75rem; color: var(--text2); margin-top: 0.3rem; line-height: 1.4; }
-
-  .btn-start {
-    margin-top: 2rem;
-    padding: 0.8rem 3rem;
-    background: linear-gradient(135deg, #2a4a9a, #4a9eff);
-    border: none;
-    border-radius: 6px;
-    color: white;
-    font-family: 'Cinzel', serif;
-    font-size: 1rem;
-    letter-spacing: 0.1em;
-    cursor: pointer;
-    transition: all 0.2s;
-  }
-
-  .btn-start:hover { transform: scale(1.05); box-shadow: 0 0 20px rgba(74,158,255,0.5); }
-  .btn-start:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
-
   /* ========== DECK BUILD ========== */
   #screen-deck {
     flex-direction: column;
@@ -325,6 +264,12 @@
     color: var(--text2);
     font-size: 0.75rem;
     flex-shrink: 0;
+  }
+  .deck-sigil-desc {
+    color: var(--text2);
+    font-size: 0.75rem;
+    flex: 1;
+    min-width: 180px;
   }
   .sigil-tab {
     padding: 0.2rem 0.6rem;
@@ -1509,7 +1454,7 @@
         <div class="mode-desc">ルームを作成して友人と対戦しよう。</div>
       </div>
     </button>
-    <div style="text-align:center;font-size:0.7rem;color:rgba(0,0,0,0.45);">Ver. 2026.12.16</div>
+    <div style="text-align:center;font-size:0.7rem;color:rgba(0,0,0,0.45);">Ver. 2026.12.16b</div>
   </div>
 </div>
 
@@ -1568,26 +1513,18 @@
   </button>
 </div>
 
-<!-- ===== HERO SELECT ===== -->
-<div id="screen-hero" class="screen">
-  <h1>⚔ CARD DUEL</h1>
-  <p>シジルを選択してください</p>
-  <div class="hero-grid" id="hero-grid"></div>
-  <button class="btn-start" id="btn-to-deck" disabled>デッキ構築へ →</button>
-
-</div>
-
 <!-- ===== DECK BUILD ===== -->
 <div id="screen-deck" class="screen">
   <div class="deck-header">
     <div class="deck-header-top">
-      <button onclick="showScreen('hero')" style="padding:0.3rem 0.7rem;background:var(--bg3);border:1px solid var(--border);border-radius:5px;color:var(--text2);cursor:pointer;font-size:0.78rem;flex-shrink:0;transition:all 0.2s;" onmouseover="this.style.borderColor='var(--accent)';this.style.color='var(--accent)'" onmouseout="this.style.borderColor='var(--border)';this.style.color='var(--text2)'">← 戻る</button>
+      <button onclick="showScreen('title')" style="padding:0.3rem 0.7rem;background:var(--bg3);border:1px solid var(--border);border-radius:5px;color:var(--text2);cursor:pointer;font-size:0.78rem;flex-shrink:0;transition:all 0.2s;" onmouseover="this.style.borderColor='var(--accent)';this.style.color='var(--accent)'" onmouseout="this.style.borderColor='var(--border)';this.style.color='var(--text2)'">← 戻る</button>
       <h2 style="line-height:1.2">デッキ<br>構築</h2>
       <div class="deck-count">枚数: <span id="dc-count">0</span> / 30　<span style="color:var(--gold);font-size:0.8rem;">至高: <span id="dc-legend">0</span> / 3</span></div>
     </div>
     <div class="deck-sigil-row">
       <span class="deck-sigil-label">シジル：</span>
       <div id="sigil-tabs"></div>
+      <div id="sigil-desc" class="deck-sigil-desc"></div>
     </div>
   </div>
   <div class="filter-bar" id="filter-bar">

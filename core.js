@@ -9,32 +9,6 @@ let deckSearchQuery = ''; // デッキ構築のワード検索（画面を離れ
 
 let G = {}; // game state
 
-// ===== HERO SELECT =====
-function initHeroSelect() {
-  const grid = document.getElementById('hero-grid');
-  grid.innerHTML = '';
-
-  // SIGIL_LISTが未定義（cards.js読み込み失敗など）でも止まらないよう対策
-  const sigils = (typeof SIGIL_LIST !== 'undefined') ? SIGIL_LIST : [];
-
-  sigils.forEach(h => {
-    const el = document.createElement('div');
-    el.className = 'hero-card';
-    el.innerHTML = `<div class="hero-icon">${h.icon}</div><div class="hero-name">${h.name}</div><div class="hero-desc">${h.desc}</div>`;
-    el.onclick = () => {
-      document.querySelectorAll('.hero-card').forEach(x => x.classList.remove('selected'));
-      el.classList.add('selected');
-      selectedSigil = h;
-    };
-    grid.appendChild(el);
-  });
-
-  // シジル未選択でも進めるよう、ボタンは常に有効
-  const btn = document.getElementById('btn-to-deck');
-  btn.disabled = false;
-  btn.onclick = () => showScreen('deck');
-}
-
 // ===== DECK BUILD =====
 function initDeckBuild() {
   // オンラインモードではデッキをリセットしない
@@ -56,7 +30,9 @@ function initDeckBuild() {
       if (playerDeck.length !== 30) { alert('30枚のデッキが必要です'); return; }
       startBtn.disabled = true;
       startBtn.textContent = '相手の準備を待っています...';
-      const heroId = selectedSigil ? selectedSigil.id : SIGIL_LIST[0].id;
+      // 未選択ならランダムに決める（selectedSigilは未選択のまま残し、次回もランダム）
+      const heroId = selectedSigil ? selectedSigil.id
+        : SIGIL_LIST[Math.floor(Math.random() * SIGIL_LIST.length)].id;
       onlineReadyToStart(heroId);
     };
   } else {
@@ -76,16 +52,22 @@ function renderSigilTabs() {
     tab.textContent = `${h.icon} ${h.name}`;
     tab.title = h.desc;
     tab.onclick = () => {
-      selectedSigil = h;
-      document.querySelectorAll('.sigil-tab').forEach(t => t.classList.remove('selected'));
-      tab.classList.add('selected');
-      // ヒーロー選択画面の選択状態も同期
-      document.querySelectorAll('.hero-card').forEach((el, i) => {
-        el.classList.toggle('selected', SIGIL_LIST[i]?.id === h.id);
-      });
+      // 選択中のボタンをもう一度押すと未選択（開始時にランダム）に戻る
+      selectedSigil = (selectedSigil && selectedSigil.id === h.id) ? null : h;
+      renderSigilTabs();
     };
     container.appendChild(tab);
   });
+  renderSigilDesc();
+}
+
+// 選択したシジルの説明をボタン群の右側に表示する
+function renderSigilDesc() {
+  const el = document.getElementById('sigil-desc');
+  if (!el) return;
+  el.textContent = selectedSigil
+    ? `${selectedSigil.icon} ${selectedSigil.name}：${selectedSigil.desc}（コスト${selectedSigil.cost}）`
+    : '未選択（開始時にランダム）';
 }
 
 // ===== DECK SEARCH =====
@@ -458,10 +440,9 @@ function createBoardCard(card) {
 }
 
 function startGame() {
-  // 未選択時はランダムシジルを自動割り当て
-  if (!selectedSigil && typeof SIGIL_LIST !== 'undefined' && SIGIL_LIST.length > 0) {
-    selectedSigil = SIGIL_LIST[Math.floor(Math.random() * SIGIL_LIST.length)];
-  }
+  // 未選択時はランダムシジルを割り当てる（selectedSigilは未選択のまま残し、次回もランダム）
+  const playerSigil = selectedSigil
+    || SIGIL_LIST[Math.floor(Math.random() * SIGIL_LIST.length)];
   const isFirst = Math.random() < 0.5;
   const aiSigil = SIGIL_LIST[Math.floor(Math.random() * SIGIL_LIST.length)];
   const diffRadio = document.querySelector('input[name="ai-difficulty"]:checked');
@@ -485,7 +466,7 @@ function startGame() {
       deck: makeDeck(playerDeck),
       hand: [],
       field: [],
-      sigil: {...selectedSigil},
+      sigil: {...playerSigil},
       sigilUseCount: 0,
       sigilMaxUse: 1,
       sigilDiscount: 0,

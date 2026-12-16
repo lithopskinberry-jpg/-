@@ -1058,7 +1058,7 @@ function renderField(elId, field, isPlayer) {
 
     // Spell/HP targeting
     if (inTargeting) {
-      const mode = G.targetingMode?.card || (G.phase === 'hero-targeting' ? {effect: selectedSigil.desc} : null);
+      const mode = G.targetingMode?.card || (G.phase === 'hero-targeting' ? {effect: (G.player.sigil || selectedSigil || {}).desc || ''} : null);
       if (mode) {
         const eff = mode.effect || '';
         const chooseEffect = G.targetingMode?.card ? getChooseEffect(G.targetingMode.card) : null;
@@ -1513,7 +1513,6 @@ function showScreen(id) {
   document.getElementById('screen-' + id).classList.add('active');
 
   if (id === 'deck') initDeckBuild();
-  if (id === 'hero') initHeroSelect();
   if (id === 'stats') { refreshSimDeckSelects(); updateSimDeckUI(); }
 }
 
@@ -1635,7 +1634,8 @@ function copyExportText() {
 // ===== MODE SELECT =====
 function selectMode(mode) {
   if (mode === 'ai') {
-    showScreen('hero');
+    // シジル選択画面は省略し、デッキ構築画面へ直接進む（シジルは構築画面上部で選択）
+    showScreen('deck');
   } else if (mode === 'online') {
     initOnlineMenu();
     showScreen('lobby');
