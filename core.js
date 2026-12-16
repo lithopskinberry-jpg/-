@@ -521,14 +521,28 @@ function startGame() {
     log: [],
   };
 
-  // Initial draw
-  for (let i = 0; i < 3; i++) drawCard(G.player);
-  for (let i = 0; i < 3; i++) drawCard(G.enemy);
+  // Initial draw（後攻補正：後攻は4枚＋コイン）
+  setupInitialHands(G.player, G.enemy, isFirst);
 
   // マリガンフェーズへ
   G.mulliganRemain = 3;
   G.mulliganSelected = new Set(); // 選択中のhandインデックス
   showMulliganModal();
+}
+
+// 後攻補正のコイン（0コストスペル）。デッキには入らず、初期手札にだけ加わる
+function makeCoinCard() {
+  return { ...TOKEN_DEFS.tok_coin, uid: Math.random(), _isToken: true };
+}
+
+// 初期手札：先攻3枚、後攻4枚＋コイン1枚。
+// コインはマリガン画面に表示されるが選択できない（引き直し対象外）。
+function setupInitialHands(player, enemy, playerFirst) {
+  const first = playerFirst ? player : enemy;
+  const second = playerFirst ? enemy : player;
+  for (let i = 0; i < 3; i++) drawCard(first);
+  for (let i = 0; i < 4; i++) drawCard(second);
+  second.hand.push(makeCoinCard());
 }
 
 // ===== MULLIGAN =====
@@ -562,7 +576,10 @@ function renderMulliganHand() {
         ${stat ? `<div class="mc-stat">${stat}</div>` : ''}
       </div>
     `;
-    el.onclick = () => toggleMulliganSelect(i);
+    // コインはマリガン対象外：タップしても詳細表示のみで選択されない
+    el.onclick = card.id === 'tok_coin'
+      ? () => { G._mulliganDetailIdx = i; showMulliganDetail(card); }
+      : () => toggleMulliganSelect(i);
     container.appendChild(el);
   });
 }
@@ -595,6 +612,7 @@ function showMulliganDetail(card) {
 }
 
 function toggleMulliganSelect(idx) {
+  if (G.player.hand[idx] && G.player.hand[idx].id === 'tok_coin') return; // コインは対象外
   // 同じカードを再タップ→選択解除して詳細を閉じる
   if (G.mulliganSelected.has(idx) && G._mulliganDetailIdx === idx) {
     G.mulliganSelected.delete(idx);
@@ -922,7 +940,8 @@ function getCardEffects(card, trigger) {
   if (!card) return [];
   let effects = card.effects;
   if (!effects && typeof ALL_CARDS !== 'undefined') {
-    const def = ALL_CARDS.find(c => c.id === card.id);
+    const def = ALL_CARDS.find(c => c.id === card.id)
+      || (typeof TOKEN_DEFS !== 'undefined' ? TOKEN_DEFS[card.id] : null);
     effects = def ? def.effects : null;
   }
   if (!effects) return [];
@@ -1283,6 +1302,10 @@ function applyDeclaredEffect(pl, source, effect, target) {
         break;
       case 'sigilUses':
         pl.sigilMaxUse = effect.amount;
+        break;
+      case 'gainMana':
+        // コイン（後攻補正）：このターンだけ使えるマナを増やす
+        pl.mana += effect.amount || 1;
         break;
       case 'maxMana':
         if (pl.maxMana < 10) {

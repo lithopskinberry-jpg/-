@@ -175,6 +175,27 @@ function aiAct() {
   }, 500);
 }
 
+// コイン（後攻補正）を使うべきか：マナ+1で新たに出せるカードがある、
+// またはシジルが使えるようになるときだけ使う（意味のない即切り・温存し続けを防ぐ）
+function aiShouldUseCoin(ai) {
+  const others = ai.hand.filter(c => c.id !== 'tok_coin');
+  const fieldFull = ai.field.length >= 5;
+  // コインでちょうど出せるようになるカード（盤面満員時のユニット/陣地は除く）
+  if (others.some(c => effectiveCost(c) === ai.mana + 1
+      && !(fieldFull && (c.type === 'ユニット' || c.type === '陣地')))) return true;
+  // 2枚出しが可能になる組み合わせ（例：残りマナ2で2コスト+1コスト）
+  const costs = others.map(c => effectiveCost(c)).filter(n => n > 0).sort((a, b) => a - b);
+  for (let i = 0; i < costs.length; i++) {
+    for (let j = i + 1; j < costs.length; j++) {
+      if (costs[i] + costs[j] === ai.mana + 1) return true;
+    }
+  }
+  // シジルがコインで使えるようになる
+  const sigilCost = Math.max(0, 2 - (ai.sigilDiscount || 0));
+  if (ai.sigilUseCount < ai.sigilMaxUse && sigilCost === ai.mana + 1) return true;
+  return false;
+}
+
 // ===== 宣言駆動のAI対象選択（効果統一・移行第一弾） =====
 // effects 宣言の ai.easy / ai.normal ポリシーを読む。宣言がないカードは undefined を返し、
 // 従来のswitchに任せる。null は「今は使わない（手札に残す）」。
@@ -189,6 +210,7 @@ function getDeclaredAITarget(card, ai, player, difficulty) {
   switch (policy) {
     case 'allyFace': return {type: 'ally'};
     case 'face': return {type: 'face'};
+    case 'coinOrNull': return aiShouldUseCoin(ai) ? {type: 'face'} : null;
     case 'healSynergyOrAllyFace': {
       const hbu = ai.field.find(c => c.aiRole === 'healSynergy');
       return hbu ? {type: 'unit', card: hbu, isAlly: true} : {type: 'ally'};
@@ -583,6 +605,11 @@ function aiCardValue(card, ai, player) {
     // 大洪水：使う価値のある盤面でなければ温存寄りにする
     const worthUsing = getDeclaredAITarget(card, ai, player, 'normal') !== null;
     val += worthUsing ? 2 : -8;
+  }
+  if (playKind === 'gainMana') {
+    // コイン：使うべきタイミングなら最優先（先に切って大きいカードを出す）、
+    // そうでなければ温存する
+    val += aiShouldUseCoin(ai) ? 10 : -10;
   }
   if (playKind === 'search') {
     const eff = getSearchEffect(card);

@@ -124,6 +124,19 @@ const TOKEN_COSTS = {
   tok_c94: 1,   // 影 1/1 守護
   tok_c102: 2,  // 豚 2/3（キルケーの薬）
   tok_mid: 1,   // フェアリー 1/1（召喚シジル）
+  tok_coin: 0,  // コイン（後攻補正）
+};
+
+// 手札に入るトークンスペルの定義（ALL_CARDSには入れない＝デッキ構築・サーチ対象外）。
+// オンライン同期では effects が運ばれないため、id からここを引き直す。
+const TOKEN_DEFS = {
+  tok_coin: {
+    id: 'tok_coin', cost: 0, name: 'コイン', type: 'スペル', atk: 0, hp: 0,
+    keyword: '', trigger: '', effect: 'このターン、マナを1増やす', aiRole: '',
+    effects: [{trigger:'play',kind:'gainMana',amount:1,
+      ai:{easy:'coinOrNull',normal:'coinOrNull',hard:'coinOrNull'},
+      log:'コイン：マナが1増えた',logClass:'heal'}],
+  },
 };
 
 const SIGIL_LIST = [

@@ -193,9 +193,8 @@ function hostStartGame(setup) {
     log: [],
   };
 
-  // 初期ドロー (3枚)
-  for (let i = 0; i < 3; i++) drawCard(G.player);
-  for (let i = 0; i < 3; i++) drawCard(G.enemy);
+  // 初期ドロー（後攻補正：先攻3枚、後攻4枚＋コイン）
+  setupInitialHands(G.player, G.enemy, hostFirst);
 
   // マリガン開始
   G.mulliganRemain = 3;
