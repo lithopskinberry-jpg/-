@@ -454,7 +454,7 @@ async function applyGuestAction(type, payload) {
     }
 
     case 'use-sigil': {
-      const { sigilId, targetType, targetSide, targetIdx } = payload;
+      const { sigilId, targetType, targetSide, targetIdx, slot } = payload;
       withGuestPerspective(() => {
         const target = resolveTarget(targetType, targetSide, targetIdx, null, true);
         // G.playerがguest（反転済み）。選んだ種類は、天魔の魔女で全シジル追加済みの場合のみ自分のシジル以外を許可
@@ -473,6 +473,8 @@ async function applyGuestAction(type, payload) {
         const cost = Math.max(0, 2 - (G.player.sigilDiscount || 0));
         if (G.player.mana < cost) return;
         if (G.player.sigilUseCount >= G.player.sigilMaxUse) return;
+        // 召喚シジルで盤面満員なら消費なしで拒否（Guest側も無消費で止まる仕様）
+        if (hp.id === 'mid' && G.player.field.length >= FIELD_SLOTS) return;
         G.player.mana -= cost;
         G.player.sigilUseCount++;
 
@@ -485,7 +487,8 @@ async function applyGuestAction(type, payload) {
             addLog('（相手）シジル発動：焦熱', 'damage');
             break;
           case 'mid':
-            spawnToken(G.player, { id:'tok_mid', name:'フェアリー', type:'ユニット', cost:1, atk:1, hp:1, keyword:'', trigger:'', effect:'' });
+            // Guestが選んだ枠に召喚。枠が埋まっていれば左端の空き枠へフォールバック
+            spawnToken(G.player, { id:'tok_mid', name:'フェアリー', type:'ユニット', cost:1, atk:1, hp:1, keyword:'', trigger:'', effect:'' }, slot);
             addLog('（相手）シジル発動：召喚', 'important');
             break;
           case 'draw':

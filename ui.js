@@ -1165,6 +1165,15 @@ function renderField(elId, field, isPlayer) {
         }
       });
     }
+    // 召喚シジルの枠選択：空き枠が光り、タップした枠にフェアリーを召喚
+    if (G.phase === 'sigil-place-select' && G.sigilPlaceSelect) {
+      slotEls.forEach((slotEl, s) => {
+        if (slotEl.children.length === 0) {
+          slotEl.classList.add('placeable');
+          slotEl.onclick = () => chooseSigilPlacementSlot(s);
+        }
+      });
+    }
     // 配置して対象選択中：置いた姿を枠に残す（実行は対象確定時）
     const pending = G.phase === 'targeting' ? G.targetingMode
       : G.phase === 'multi-targeting' ? G.multiTargetStore : null;
@@ -1645,6 +1654,7 @@ document.addEventListener('DOMContentLoaded', () => {
     G.targetingMode = null;
     G.multiTargetStore = null;
     G.placeSelect = null;
+    G.sigilPlaceSelect = null;
     G.pendingSigilId = null;
     clearTargetPrompt();
     document.getElementById('card-confirm-bar').classList.remove('active');

@@ -890,6 +890,7 @@ function cancelCardSelection() {
   G.phase = 'main';
   G.multiTargetStore = null;
   G.placeSelect = null;
+  G.sigilPlaceSelect = null;
   G.targetingMode = null;
   setConfirmMultiVisible(false);
   document.getElementById('card-confirm-bar').classList.remove('active');
@@ -2035,13 +2036,14 @@ function applySpell(pl, card, target, isPlayer) {
   runDeclaredEffects(pl, card, 'play', target);
 }
 
-function spawnToken(pl, tpl) {
+function spawnToken(pl, tpl, preferredSlot) {
   if (pl.field.length >= 5) return;
   const bc = createBoardCard({...tpl, uid: Math.random()});
   bc._isToken = true;
   if (tpl.keyword && tpl.keyword.includes('速攻')) bc.sleeping = false;
   bc._owner = pl;
-  assignFieldSlot(pl, bc);
+  // preferredSlot が空いていればその枠、埋まっていれば左端の空き枠へ
+  assignFieldSlot(pl, bc, preferredSlot);
   pl.field.push(bc);
   onCardEnterField(pl, bc);
 }
@@ -2743,6 +2745,23 @@ function useSigil() {
 function proceedSigil(hp) {
   const needsTarget = ['burn', 'heal', 'buff', 'debuff'].includes(hp.id);
 
+  if (hp.id === 'mid') {
+    // 召喚シジル：出す枠を選んでから確定する（キャンセル時は無消費）
+    if (G.player.field.length >= FIELD_SLOTS) {
+      document.getElementById('ctrl-status').textContent = 'フィールドが満員です';
+      document.getElementById('ctrl-status').style.color = 'var(--gold)';
+      return;
+    }
+    G.phase = 'sigil-place-select';
+    G.sigilPlaceSelect = { sigilId: hp.id };
+    G.selectedCard = null;
+    document.getElementById('ctrl-status').textContent = '召喚する枠を選択（召喚）';
+    document.getElementById('ctrl-status').style.color = 'var(--gold)';
+    setCancelTargetVisible(true);
+    renderAll();
+    return;
+  }
+
   if (needsTarget) {
     G.pendingSigilId = hp.id;
     G.phase = 'hero-targeting';
@@ -2757,12 +2776,21 @@ function proceedSigil(hp) {
   executeSigil(null, hp);
 }
 
-function executeSigil(target, sigilOverride) {
+// 召喚シジルの枠選択：タップした空き枠にフェアリーを召喚して確定する
+function chooseSigilPlacementSlot(slot) {
+  if (G.phase !== 'sigil-place-select' || !G.sigilPlaceSelect) return;
+  const hp = SIGIL_LIST.find(s => s.id === G.sigilPlaceSelect.sigilId) || G.player.sigil;
+  G.sigilPlaceSelect = null;
+  executeSigil(null, hp, slot);
+}
+
+function executeSigil(target, sigilOverride, slot) {
   const hp = sigilOverride
     || SIGIL_LIST.find(s => s.id === G.pendingSigilId)
     || G.player.sigil;
   G.pendingSigilId = null;
-  const onlineAction = buildOnlineAction('use-sigil', target, { sigilId: hp.id });
+  const onlineAction = buildOnlineAction('use-sigil', target,
+    hp.id === 'mid' ? { sigilId: hp.id, slot } : { sigilId: hp.id });
   const sigilSnap = captureSigilSnapshot(G.player, G.enemy, target);
   G.player.mana -= getSigilCost();
   G.player.sigilUseCount++;
@@ -2787,7 +2815,8 @@ function executeSigil(target, sigilOverride) {
       addLog('シジル発動：焦熱', 'damage');
       break;
     case 'mid':
-      spawnToken(G.player, {id:'tok_mid', name:'フェアリー', type:'ユニット', cost:1, atk:1, hp:1, keyword:'', trigger:'', effect:''});
+      if (G.player.field.length >= FIELD_SLOTS) { refundSigil(); return; }
+      spawnToken(G.player, {id:'tok_mid', name:'フェアリー', type:'ユニット', cost:1, atk:1, hp:1, keyword:'', trigger:'', effect:''}, slot);
       addLog('シジル発動：召喚', 'important');
       break;
     case 'draw':
