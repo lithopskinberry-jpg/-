@@ -1261,6 +1261,7 @@ function makeBouncedHandCard(unit) {
 function applyDeclaredEffect(pl, source, effect, target) {
   if (effect.condition) {
     if (effect.condition.deckBelow !== undefined && !(pl.deck.length < effect.condition.deckBelow)) return;
+    if (effect.condition.graveyardAtLeast !== undefined && ensureGraveyard(pl).length < effect.condition.graveyardAtLeast) return;
     if (effect.condition.alliesAtLeast !== undefined &&
         pl.field.filter(c => c.type === 'ユニット' && c !== source).length < effect.condition.alliesAtLeast) return;
   }
@@ -1853,6 +1854,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
     addLog(rawLog.replace('{target}', logTargetName || (logTarget ? logTarget.card.name : ''))
       .replace('{source}', source ? source.name : '')
       .replace('{deck}', pl.deck.length)
+      .replace('{graveyard}', ensureGraveyard(pl).length)
       .replace('{owner}', actorLabel(pl))
       .replace('{aiPrefix}', pl === G.player ? '' : 'AI：')
       .replace('{caster}', target && target.pl ? actorLabel(target.pl) : '')

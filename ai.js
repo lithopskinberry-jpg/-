@@ -566,6 +566,12 @@ function aiCardValue(card, ai, player) {
     if (playerDamageReduction(ai) > 0) val -= 2;
   }
 
+  // ワイトキング c91：墓地15枚以上で+5/+5。届いていれば価値上昇、未満は温存寄り
+  if (card.id === 'c91') {
+    if (ensureGraveyard(ai).length >= 15) val += 5;
+    else val -= 3;
+  }
+
   // finisher：相手HPが15以下なら価値上昇
   if (role === 'finisher' && player.hp <= 15) val += 3;
 
