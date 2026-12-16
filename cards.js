@@ -110,6 +110,7 @@ const ALL_CARDS = [
   {id:'c109', cost:5, name:'アルラウネ', type:'ユニット', atk:3, hp:5, keyword:'', trigger:'自ターン終了時', effect:'自ターン終了時、ランダムな敵ユニット一体を睡眠にする', aiRole:'', effects:[{trigger:'eot',kind:'sleep',target:{side:'enemy',zone:'unit',select:'random',filter:'notSleeping'},log:'アルラウネ：「{target}」を睡眠にした',logClass:'damage'}]},
   {id:'c110', cost:2, name:'ブラウニー', type:'ユニット', atk:1, hp:3, keyword:'', trigger:'自ターン終了時', effect:'自ターン終了時、傷ついた自ユニット一体を2回復する', aiRole:'', effects:[{trigger:'eot',kind:'heal',amount:2,target:{side:'ally',zone:'unit',select:'random',filter:'damaged'},quiet:true,log:'ブラウニー：「{target}」を2点回復した',logClass:'heal'}]},
   {id:'c111', cost:8, name:'フォルトゥナ', type:'ユニット', atk:5, hp:6, keyword:'至高', trigger:'', effect:'場にいる限り、あなたがシジルを使用するたび、同じシジルを0コストでもう1回発動する', aiRole:'sigilSynergy'},
+  {id:'c112', cost:10, name:'ウロボロス', type:'ユニット', atk:2, hp:2, keyword:'至高', trigger:'登場時', effect:'登場時、あなたの体力を倍にする（最大50）', aiRole:'', effects:[{trigger:'battlecry',kind:'doubleHp',cap:50,log:'ウロボロス登場時：体力が倍になった（HP: {hp}）',logClass:'heal'}]},
 ];
 
 // トークンコスト（将来バウンスで手札に戻したときの出し直しコスト）。

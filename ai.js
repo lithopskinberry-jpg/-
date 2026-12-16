@@ -639,6 +639,13 @@ function aiCardValue(card, ai, player) {
     if (!threat) val -= 8;
     else if (threat.trigger && threat.trigger.includes('死亡時')) val += 2;
   }
+  if (battlecryKind === 'doubleHp') {
+    // ウロボロス：HPが高いほど倍化の得が大きい。低HPでは温存寄り
+    // （他に出すものがなければ通常の価値順で出る）
+    if (ai.hp >= 20) val += 6;
+    else if (ai.hp >= 15) val += 3;
+    else if (ai.hp <= 8) val -= 4;
+  }
   if (battlecryKind === 'bounce') {
     // カリュブディス：戻せる脅威がいれば価値上昇、いなければ5/5本体として控えめに
     const threat = player.field.filter(c => c.type === 'ユニット' &&

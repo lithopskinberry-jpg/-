@@ -1185,6 +1185,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
   let logTargetName = null;    // kind側で決まる {target}（手札カード等）
   let spawnedCount = 0;
   let logAmount = null;        // {amount}（対象依存のダメージ量など）
+  let logHp = null;            // {hp}上書き（ウロボロス倍化後のHP）
   let swapBefore = null, swapAfter = null; // {beforeAtk} 等（c90鏡写し）
   targets.forEach(tgt => {
     switch (effect.kind) {
@@ -1308,6 +1309,17 @@ function applyDeclaredEffect(pl, source, effect, target) {
         // コイン（後攻補正）：このターンだけ使えるマナを増やす
         pl.mana += effect.amount || 1;
         break;
+      case 'doubleHp': {
+        // ウロボロス：現在HPを倍にする（上限cap）。回復ではないので
+        // applyHeal経由にせず、回復時リスナーも発火しない。
+        // 回復上限(maxHp)は倍化後のHPまで引き上げ、倍化後に回復しても
+        // HPが減らないようにする（元の上限25未満には下げない）。
+        const cap = effect.cap || 50;
+        pl.hp = Math.min(cap, pl.hp * 2);
+        pl.maxHp = Math.min(cap, Math.max(pl.maxHp, pl.hp));
+        logHp = pl.hp;
+        break;
+      }
       case 'maxMana':
         if (pl.maxMana < 10) {
           pl.maxMana += effect.amount || 1;
@@ -1697,7 +1709,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
       .replace('{afterAtk}', swapAfter ? swapAfter.atk : '')
       .replace('{afterHp}', swapAfter ? swapAfter.hp : '')
       .replace('{atk}', source ? source.currentAtk : '')
-      .replace('{hp}', source ? source.currentHp : ''), effect.logClass || 'important');
+      .replace('{hp}', logHp !== null ? logHp : (source ? source.currentHp : '')), effect.logClass || 'important');
   }
   // ATK/HP入替でHP0になった場合の死亡処理（c93ミルメコレオ）
   if (effect.kind === 'swapSelfStats' && source && source.currentHp <= 0 &&
