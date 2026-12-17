@@ -707,6 +707,12 @@
     box-shadow: 0 0 10px rgba(127,212,255,0.7);
     pointer-events: none;
   }
+  /* 登場時効果で自身も対象にできる場合（c117レプラホーン等）は
+     配置中の姿そのものをタップして自身を選べるようクリックを通す */
+  .game-card.pending-placement.targetable {
+    pointer-events: auto;
+    cursor: pointer;
+  }
   .field-area .game-card { -webkit-touch-callout: none; }
   .field-area.highlight { background: rgba(74,158,255,0.06); border-color: var(--accent); }
 
@@ -899,11 +905,11 @@
   .ctrl-end-turn:hover    { filter: brightness(1.2); }
   .ctrl-end-turn:disabled { opacity: 0.4; cursor: not-allowed; filter: none; }
   .ctrl-surrender {
-    padding: 0.35rem 0.9rem;
+    padding: 0.35rem 0.6rem;
     background: linear-gradient(135deg, #4a1a1a, #cc2e2e);
     border: none; border-radius: 5px;
     color: white; cursor: pointer;
-    font-weight: 700; font-size: 0.78rem;
+    font-weight: 700; font-size: 0.72rem;
     white-space: nowrap; flex-shrink: 0;
     transition: all 0.2s;
     display: none;
@@ -1457,7 +1463,7 @@
         <div class="mode-desc">ルームを作成して友人と対戦しよう。</div>
       </div>
     </button>
-    <div style="text-align:center;font-size:0.7rem;color:rgba(0,0,0,0.45);">Ver. 2026.12.17l</div>
+    <div style="text-align:center;font-size:0.7rem;color:rgba(0,0,0,0.45);">Ver. 2026.12.18</div>
   </div>
 </div>
 
@@ -1658,7 +1664,7 @@
     <div class="ctrl-status" id="ctrl-status">カードを選択</div>
     <button id="btn-confirm-multi" style="display:none;padding:0.4rem 0.7rem;background:var(--accent);border:none;border-radius:5px;color:#fff;cursor:pointer;font-size:0.75rem;font-weight:700;white-space:nowrap;flex-shrink:0;">決定</button>
     <button id="btn-cancel-target" style="display:none;padding:0.4rem 0.7rem;background:transparent;border:1px solid var(--border);border-radius:5px;color:var(--text2);cursor:pointer;font-size:0.75rem;white-space:nowrap;flex-shrink:0;">✕</button>
-    <button class="ctrl-surrender" id="btn-surrender" onclick="surrender()">投了</button>
+    <button class="ctrl-surrender" id="btn-surrender" onclick="surrender()">降参</button>
     <button class="ctrl-end-turn" id="btn-end-turn">ターン終了</button>
   </div>
 

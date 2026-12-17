@@ -2832,22 +2832,70 @@ function cleanDeadUnits() {
   });
 }
 
+// 対戦終了の共通処理。playerWon は「この画面の自分（G.player側）」が勝ったか。
+// G.winner は G.player/G.enemy のどちらが勝者かで、オンラインでは
+// Host座標（player=Host / enemy=Guest）のままスナップショットで運ぶ。
+function finishGame(playerWon, reason) {
+  if (!G || G.gameOver) return false;
+  G.gameOver = true;
+  G.winner = playerWon ? 'player' : 'enemy';
+  if (reason === 'surrender') addLog('降参した', 'important');
+  if (reason === 'guest-surrender') addLog('相手が降参した', 'important');
+  const overlay = document.getElementById('game-overlay');
+  const title = document.getElementById('overlay-title');
+  if (overlay && title) {
+    title.textContent = playerWon ? 'VICTORY' : 'DEFEAT';
+    title.className = playerWon ? 'win' : 'lose';
+    overlay.classList.add('active');
+  }
+  const thinking = document.getElementById('ai-thinking');
+  if (thinking && thinking.style) thinking.style.display = 'none';
+  addLog(playerWon ? '勝利！' : '敗北...', 'important');
+  return true;
+}
+
 function checkHp(pl) {
   if (pl.hp <= 0 && !G.gameOver) {
     // HP0時リスナー発火（不死鳥の揺籃など）。trueが返れば敗北を回避
     const saved = pl.hpZeroListeners.length > 0 && pl.hpZeroListeners[0].fn();
     if (saved) return;
-    G.gameOver = true;
     // Guest操作の適用中は盤面が反転していてG.player=Guest / G.enemy=Host（自分）。
     // そのまま pl === G.enemy で判定するとHost画面の勝敗が逆転する
     const playerWon = G._applyingGuestAction ? pl === G.player : pl === G.enemy;
-    const overlay = document.getElementById('game-overlay');
-    const title = document.getElementById('overlay-title');
-    title.textContent = playerWon ? 'VICTORY' : 'DEFEAT';
-    title.className = playerWon ? 'win' : 'lose';
-    overlay.classList.add('active');
-    addLog(playerWon ? '勝利！' : '敗北...', 'important');
+    finishGame(playerWon);
   }
+}
+
+// 降参できる状態か：対戦開始後（どちらかのターンが始まってマナが付いた後）で、
+// 終了しておらず、マリガン画面が開いていないこと。AIターン中も可
+// （AI処理は各所で G.gameOver を見て止まる）。
+function surrenderAvailable() {
+  if (!G || G.gameOver || !G.player || !G.enemy) return false;
+  if (!(G.player.maxMana > 0 || G.enemy.maxMana > 0)) return false;
+  const modal = document.getElementById('modal-mulligan');
+  if (modal && modal.style && modal.style.display === 'flex') return false;
+  return true;
+}
+
+// 降参ボタン（下部バー、ターン終了の左）。誤タップ防止に確認を挟む。
+function surrender() {
+  if (!surrenderAvailable()) return false;
+  if (typeof confirm === 'function' &&
+      !confirm('降参しますか？\nこの対戦は敗北になります。')) return false;
+  if (G.onlineMode && typeof Online !== 'undefined' && Online.myRole === 'guest') {
+    // Guest：Hostへ降参を送り、自分の画面は先に敗北表示にする
+    // （Hostの最終スナップショットでも敗北として確定する）
+    if (typeof sendAction === 'function') sendAction({type: 'surrender'});
+    finishGame(false, 'surrender');
+  } else if (G.onlineMode && typeof Online !== 'undefined' && Online.myRole === 'host') {
+    // Host：敗北を確定し、勝者情報を含むスナップショットでGuestへ伝える
+    finishGame(false, 'surrender');
+    if (typeof hostPushSnapshot === 'function') hostPushSnapshot();
+  } else {
+    finishGame(false, 'surrender');
+  }
+  renderAll();
+  return true;
 }
 
 // ===== ANIMATION HELPERS =====

@@ -984,6 +984,9 @@ function renderAll() {
   const endBtn = document.getElementById('btn-end-turn');
   if (endBtn) endBtn.disabled = !G.isPlayerTurn || G.phase === 'discard' || G.phase === 'search' ||
     G.phase === 'wave-discard' || G.phase === 'wave-targeting' || G.gameOver;
+  // 降参ボタン：対戦中だけ下部バー（ターン終了の左）に表示する
+  const surrenderBtn = document.getElementById('btn-surrender');
+  if (surrenderBtn) surrenderBtn.style.display = surrenderAvailable() ? 'inline-block' : 'none';
 
   // Portrait targetable
   const pPortrait = document.getElementById('player-portrait');

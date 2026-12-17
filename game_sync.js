@@ -103,6 +103,7 @@ function serializeState(G) {
     isPlayerTurn: G.isPlayerTurn,
     playerFirst: G.playerFirst,
     gameOver: G.gameOver,
+    winner: G.winner || null, // Host座標の勝者（player=Host / enemy=Guest）。降参の伝達に使う
     rngState: G._rngState || 0,
     player: serializePlayer(G.player),
     enemy: serializePlayer(G.enemy),
@@ -182,6 +183,7 @@ function deserializeState(snap) {
     isPlayerTurn: snap.isPlayerTurn,
     playerFirst: snap.playerFirst,
     gameOver: snap.gameOver,
+    winner: snap.winner || null,
     _rngState: snap.rngState,
     player: restorePlayer(snap.player),
     enemy: restorePlayer(snap.enemy),
@@ -315,8 +317,10 @@ function showGameOverFromSnapshot(snap) {
   // Guestから見るとplayer(=元enemy)のhpで判定
   const overlay = document.getElementById('game-overlay');
   const title   = document.getElementById('overlay-title');
+  // 勝者情報があればそれを正とする（降参はHPに現れないため）。
+  // snap.winner はHost座標：'enemy'（=Guest）が勝者ならGuestの勝ち
   // G.player = Guest視点のプレイヤー（Hostのenemyだった側）
-  const guestWon = G.enemy.hp <= 0;
+  const guestWon = snap.winner ? snap.winner === 'enemy' : G.enemy.hp <= 0;
   title.textContent = guestWon ? 'VICTORY' : 'DEFEAT';
   title.className   = guestWon ? 'win' : 'lose';
   overlay.classList.add('active');
@@ -384,9 +388,10 @@ function hostStartListeningActions() {
       // 過去に処理済みのseqは無視
       if (action.seq <= Online.lastAppliedSeq) return;
 
-      // Hostのターン中の通常アクションは無視するが、マリガン完了は常時受け付ける
-      // （Host先攻だとGuestのマリガン完了がHostターン中に届くため）
-      if (G.isPlayerTurn && action.type !== 'mulligan-done') {
+      // Hostのターン中の通常アクションは無視するが、マリガン完了と降参は常時受け付ける
+      // （Host先攻だとGuestのマリガン完了がHostターン中に届くため。
+      //   降参は相手ターン中でもできる）
+      if (G.isPlayerTurn && action.type !== 'mulligan-done' && action.type !== 'surrender') {
         Online.lastAppliedSeq = action.seq;
         return;
       }
@@ -621,6 +626,15 @@ async function applyGuestAction(type, payload) {
           && !G.enemy.extraSigils.includes(chosen.id)) {
         G.enemy.extraSigils.push(chosen.id);
         addLog(`天魔の魔女：相手のシジルに「${chosen.name}」が追加された`, 'important');
+      }
+      break;
+    }
+
+    case 'surrender': {
+      // Guestの降参：Hostの勝ちで確定し、最終スナップショットでGuestへ伝える
+      // （対戦開始前・終了後の降参は無視する）
+      if (!G.gameOver && (G.player.maxMana > 0 || G.enemy.maxMana > 0)) {
+        finishGame(true, 'guest-surrender');
       }
       break;
     }
