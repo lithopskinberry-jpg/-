@@ -1573,6 +1573,10 @@ function applyDeclaredEffect(pl, source, effect, target) {
   let logAmount = null;        // {amount}（対象依存のダメージ量など）
   let logHp = null;            // {hp}上書き（ウロボロス倍化後のHP）
   let swapBefore = null, swapAfter = null; // {beforeAtk} 等（c90鏡写し）
+  // 全体ダメージは、破壊ゴーストと生存側フラッシュ／数字を同時に出すため
+  // 対象ごとの演出をここでは出さず、効果解決後にバッチへ集約する。
+  const aoeDamageEntries = isAoeDamageEffect(effect)
+    ? captureAoeDamagePresentation(targets) : null;
   targets.forEach(tgt => {
     switch (effect.kind) {
       case 'damage': {
@@ -1598,7 +1602,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
             cleanDeadUnits();
           }
         }
-        else if (tgt && tgt.type === 'unit') dealDamageToUnit(tgt.card, dmgAmount);
+        else if (tgt && tgt.type === 'unit') dealDamageToUnit(tgt.card, dmgAmount, { suppressAnim: !!aoeDamageEntries });
         else if (tgt && tgt.type === 'face') dealDamage(tgt.pl, dmgAmount);
         break;
       }
@@ -1663,10 +1667,23 @@ function applyDeclaredEffect(pl, source, effect, target) {
             ? {...ALL_CARDS.find(c => c.id === effect.token.copyOf)}
             : {...effect.token, type: 'ユニット', trigger: '', effect: '', aiRole: ''};
           if (tpl.cost === undefined) tpl.cost = 0;
+          // 死亡時トークンは、破壊された元ユニットの枠を優先する。
+          // 破壊処理の途中（元ユニットがまだ場の配列に残っている経路）でも
+          // その枠を空きとして扱い、満杯でも置き換えとして1体だけ出せる。
+          const deathCtx = effect.trigger === 'deathrattle'
+            ? [..._deathrattleStack].reverse().find(ctx => ctx.unit === source && ctx.pl === pl)
+            : null;
           for (let i = 0; i < count; i++) {
-            if (pl.field.length >= 5) break;
-            spawnToken(pl, tpl);
+            const useReplacement = !!(deathCtx && !deathCtx.replacementUsed);
+            const dyingStillOnField = !!(useReplacement && pl.field.includes(deathCtx.unit));
+            if (pl.field.length >= 5 && !dyingStillOnField) break;
+            const spawned = spawnToken(pl, tpl,
+              useReplacement ? deathCtx.slot : undefined,
+              { ignoreSlotOf: useReplacement ? deathCtx.unit : null,
+                allowDyingReplacement: dyingStillOnField });
+            if (!spawned) break;
             spawnedCount++;
+            if (useReplacement) deathCtx.replacementUsed = true;
           }
           if (effect.logBurned && spawnedCount < count) {
             addLog(effect.logBurned.replace('{burned}', count - spawnedCount), 'damage');
@@ -1940,7 +1957,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
               currentAtk: x, currentHp: x, keyword: '', trigger: '', effect: '', aiRole: '',
               sleeping: true, hasAttacked: false, armor: 0 // 仕様決定：他のトークンと同じく召喚酔いあり。装甲は持ち越さない
             };
-            chimera._slot = targetUnit._slot; // 元の枠を引き継ぐ
+            assignFieldSlot(targetOwner, chimera, targetUnit._slot); // 元の枠優先（死亡時トークンが先に埋めたら空き枠へ）
             // 黄泉返りの帰還スケジュールは変化後の姿に引き継ぐ
             if (targetUnit._reviveOwner) chimera._reviveOwner = targetUnit._reviveOwner;
             targetOwner.field.push(chimera);
@@ -2283,6 +2300,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
       }
     }
   });
+  if (aoeDamageEntries) finalizeAoeDamagePresentation(aoeDamageEntries, effect);
   // ログ：全体対象は対象0でも従来通り出す。単体対象は対象がいたときだけ出す
   const logTarget = targets.find(tgt => tgt && tgt.type === 'unit');
   const rawLog = effect.logByOwner
@@ -2418,9 +2436,9 @@ function applyCounterIfAny(pl, card) {
 // 表示は枠位置に固定する。場を離れても残りは移動せず、枠が空くだけなので
 // ダメージ数字が詰めてきたカードに重ならない。
 const FIELD_SLOTS = 5;
-function assignFieldSlot(pl, card, preferred) {
+function assignFieldSlot(pl, card, preferred, ignoreCard) {
   const used = new Set(pl.field
-    .filter(c => c !== card && Number.isInteger(c._slot))
+    .filter(c => c !== card && c !== ignoreCard && Number.isInteger(c._slot))
     .map(c => c._slot));
   if (Number.isInteger(preferred) && preferred >= 0 && preferred < FIELD_SLOTS &&
       !used.has(preferred)) {
@@ -2707,17 +2725,20 @@ function applySpell(pl, card, target, isPlayer) {
   runDeclaredEffects(pl, card, 'play', target);
 }
 
-function spawnToken(pl, tpl, preferredSlot) {
-  if (pl.field.length >= 5) return;
+function spawnToken(pl, tpl, preferredSlot, options) {
+  const allowDyingReplacement = !!(options && options.allowDyingReplacement);
+  if (pl.field.length >= 5 && !allowDyingReplacement) return null;
   const bc = createBoardCard({...tpl, uid: Math.random()});
   bc._isToken = true;
   if (tpl.keyword && tpl.keyword.includes('速攻')) bc.sleeping = false;
   bc._owner = pl;
-  // preferredSlot が空いていればその枠、埋まっていれば左端の空き枠へ
-  assignFieldSlot(pl, bc, preferredSlot);
+  // preferredSlot が空いていればその枠、埋まっていれば左端の空き枠へ。
+  // 死亡時トークンでは、まだ場の配列に残る元ユニットの枠を空きとして扱う。
+  assignFieldSlot(pl, bc, preferredSlot, options && options.ignoreSlotOf);
   pl.field.push(bc);
   onCardEnterField(pl, bc);
   triggerAllyEnter(pl, bc); // 味方場入り（トークン・召喚シジルのフェアリー含む）
+  return bc;
 }
 
 function applyHeal(pl, amount, source) {
@@ -2782,7 +2803,7 @@ function checkShield(unit) {
 }
 
 // 実際に与えたダメージ量を返す（障壁で無効化されたら0、オーバーキル分は含まない）
-function dealDamageToUnit(unit, amount) {
+function dealDamageToUnit(unit, amount, options) {
   if (checkShield(unit)) return 0;
   const ownerPl = G.player.field.includes(unit) ? G.player : G.enemy;
   const hpBonus = getAuraBonus(ownerPl).hp;
@@ -2803,7 +2824,7 @@ function dealDamageToUnit(unit, amount) {
   } else {
     addLog(`「${unit.name}」に${capped}点ダメージ (残HP: ${displayRemain})`, 'damage');
   }
-  animDamage(unit); // ダメージフラッシュ
+  if (!(options && options.suppressAnim)) animDamage(unit); // ダメージフラッシュ
 
   // ユニット被ダメ時リスナー発火（そのユニットのオーナー側のリスナーを呼ぶ）。
   // 装甲等で実ダメージ0なら発火しない（必殺・ドレインと同じ実ダメージ基準）
@@ -2811,11 +2832,19 @@ function dealDamageToUnit(unit, amount) {
   return dealt;
 }
 
+// 死亡時効果の文脈（元ユニットとその枠）。死亡時トークンの出現位置に使う。
+// 連鎖する死亡時効果でも元ユニットを取り違えないようスタックで持つ。
+const _deathrattleStack = [];
 function triggerDeathrattle(unit, pl) {
   const opp = pl === G.player ? G.enemy : G.player;
   if (!unit.trigger) return;
   if (unit.trigger.includes('死亡時')) {
-    if (runDeclaredEffects(pl, unit, 'deathrattle', null)) return;
+    _deathrattleStack.push({ unit, pl, slot: unit._slot, replacementUsed: false });
+    try {
+      if (runDeclaredEffects(pl, unit, 'deathrattle', null)) return;
+    } finally {
+      _deathrattleStack.pop();
+    }
   }
 }
 
@@ -3085,11 +3114,110 @@ function captureSpellSnapshot(card) {
   return { showDamage, showHeal, units, faces };
 }
 
+// ===== 全体ダメージ演出の同時バッチ =====
+// 全体ダメージでは、破壊される側のゴースト（renderAll の差分検出）と
+// 生存側のフラッシュ／数字（スペルはカットイン後の遅延表示）のタイミングが
+// ずれていた。対象全員の演出を1つのバッチに集め、同じタイミングで出す。
+// ロジック（ダメージ・死亡・死亡時効果の順序）は従来どおりで、見せ方だけ変える。
+let _aoeDamagePresentations = [];
+const _aoeDamagePresentationByUid = new Map();
+
+function isAoeDamageEffect(effect) {
+  return !!(effect && effect.kind === 'damage' &&
+    effect.target && effect.target.select === 'all');
+}
+
+function captureAoeDamagePresentation(targets) {
+  if (typeof document === 'undefined' || G._applyingGuestAction) return null;
+  return targets
+    .filter(tgt => tgt && tgt.type === 'unit' && tgt.card)
+    .map(tgt => {
+      const el = getCardEl(tgt.card.uid);
+      return {
+        card: tgt.card,
+        uid: tgt.card.uid,
+        rect: captureElRect(el),
+        clone: el && el.cloneNode ? el.cloneNode(true) : null,
+        hp: tgt.card.currentHp,
+        delta: 0,
+        dead: false,
+        ghostEntry: null,
+      };
+    });
+}
+
+function finalizeAoeDamagePresentation(entries, effect) {
+  if (!entries || entries.length === 0) return null;
+  entries.forEach(entry => {
+    entry.delta = entry.hp - entry.card.currentHp;
+    const ownerPl = G.player.field.includes(entry.card) ? G.player
+      : G.enemy.field.includes(entry.card) ? G.enemy : null;
+    entry.dead = !ownerPl ||
+      entry.card.currentHp + getAuraBonus(ownerPl).hp <= 0;
+  });
+  const shown = entries.filter(entry => entry.delta > 0);
+  if (shown.length === 0) return null;
+  const pending = { trigger: effect.trigger, entries: shown, scheduled: false };
+  _aoeDamagePresentations.push(pending);
+  shown.filter(entry => entry.dead).forEach(entry => {
+    _aoeDamagePresentationByUid.set(entry.uid, { pending, entry });
+  });
+  // スペル全体はカットインに合わせて showSpellNumberPopups 側で予約する。
+  // 登場時全体などは、呼び元の cleanDeadUnits→renderAll が終わった直後に出す。
+  if (effect.trigger !== 'play') scheduleAoeDamagePresentation(pending, 0);
+  return pending;
+}
+
+function scheduleAoeDamagePresentation(pending, delayMs) {
+  if (!pending || pending.scheduled) return;
+  pending.scheduled = true;
+  setTimeout(() => showAoeDamagePresentation(pending), delayMs || 0);
+}
+
+function showAoeDamagePresentation(pending) {
+  _aoeDamagePresentations = _aoeDamagePresentations.filter(p => p !== pending);
+  pending.entries.forEach(entry => {
+    _aoeDamagePresentationByUid.delete(entry.uid);
+    showNumberPopup(entry.rect, '-' + entry.delta, 'damage');
+    if (entry.dead) {
+      if (typeof presentationDeathGhost === 'function') {
+        presentationDeathGhost(entry.ghostEntry || entry);
+      }
+    } else {
+      animDamage(entry.card);
+    }
+  });
+}
+
+// renderAll の差分検出から呼ぶ。全体ダメージで倒れたユニットのゴーストは
+// 即時表示せず、バッチ側へ渡して生存側と同時に出す。
+function deferAoeDeathGhost(uid, prevEntry) {
+  const found = _aoeDamagePresentationByUid.get(uid);
+  if (!found) return false;
+  found.entry.ghostEntry = prevEntry;
+  return true;
+}
+
+// スペル全体ダメージのバッチをカットイン後の数字表示と同じ遅延で予約し、
+// 対象uidを返す（通常のスペル数字ポップアップと二重に出さないため）。
+function schedulePendingAoeDamagePresentations(delayMs) {
+  const uids = new Set();
+  _aoeDamagePresentations
+    .filter(pending => pending.trigger === 'play')
+    .forEach(pending => {
+      pending.entries.forEach(entry => uids.add(entry.uid));
+      scheduleAoeDamagePresentation(pending, delayMs);
+    });
+  return uids;
+}
+
 function showSpellNumberPopups(snap, delayMs) {
+  const aoeUids = schedulePendingAoeDamagePresentations(
+    delayMs === undefined ? 650 : delayMs);
   if (!snap) return;
   // 差分は解決直後の今確定させる（表示を遅らせても後の行動と混ざらない）
   const popups = [];
-  snap.units.forEach(u => {
+  snap.units.filter(u => !aoeUids.has(u.card.uid)).forEach(u => {
     const delta = u.hp - u.card.currentHp; // 正=ダメージ、負=回復
     if (delta > 0 && snap.showDamage) {
       popups.push({ rect: u.rect, text: '-' + delta, kind: 'damage', card: u.card });

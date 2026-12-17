@@ -892,7 +892,11 @@ function presentationAfterRender() {
   });
   // 破壊：前回あったuidがどちらの場からも消えた（移動は除く）
   diff.removed.forEach(uid => {
-    presentationDeathGhost(prev.player.get(uid) || prev.enemy.get(uid));
+    const prevEntry = prev.player.get(uid) || prev.enemy.get(uid);
+    // 全体ダメージで倒れた分は、生存側のフラッシュ／数字と同時に出すため
+    // ここではゴーストを出さず、全体ダメージ演出バッチへ渡す。
+    if (typeof deferAoeDeathGhost === 'function' && deferAoeDeathGhost(uid, prevEntry)) return;
+    presentationDeathGhost(prevEntry);
   });
 
   // リーダー被弾（スペル等、既存の揺れが無い経路でも反応する）
