@@ -1067,6 +1067,7 @@ function renderField(elId, field, isPlayer) {
     const cardEl = document.createElement('div');
     cardEl.className = 'game-card' + (card.type === '陣地' ? ' shrine' : '');
     if (card.uid) cardEl.dataset.uid = card.uid;
+    cardEl.dataset.cardId = card.id; // チュートリアルのハイライト用
 
     const canAtk = isPlayer && G.isPlayerTurn && card.type === 'ユニット' && !card.sleeping && !card.hasAttacked;
     if (canAtk && G.phase === 'main') cardEl.classList.add('can-attack');
@@ -1261,6 +1262,7 @@ function renderHand() {
   G.player.hand.forEach((card, idx) => {
     const cardEl = document.createElement('div');
     cardEl.className = 'game-card in-hand';
+    cardEl.dataset.cardId = card.id; // チュートリアルのハイライト用
     const reviveEff = getReviveEffect(card);
     const fieldFull = ((card.type === 'ユニット' || card.type === '陣地') || reviveEff) &&
       G.player.field.length >= 5;

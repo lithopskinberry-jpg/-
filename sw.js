@@ -13,6 +13,7 @@ const NETWORK_FIRST = [
   './effects.js',
   './ai.js',
   './ui.js',
+  './tutorial.js',
   './online.js',
   './game_sync.js',
 ];

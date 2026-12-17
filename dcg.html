@@ -1135,6 +1135,75 @@
 
   .overlay .btn-restart:hover { background: rgba(201,168,76,0.2); }
 
+
+  /* ===== チュートリアル ===== */
+  .mode-btn.tutorial-mode {
+    background: linear-gradient(135deg, #7a5cff, #4a9eff);
+    box-shadow: 0 4px 18px rgba(90,110,255,0.5), inset 0 1px 0 rgba(255,255,255,0.3);
+  }
+  .tutorial-highlight {
+    outline: 3px solid var(--gold) !important;
+    outline-offset: 2px;
+    animation: tutorial-pulse 1s ease-in-out infinite alternate;
+    position: relative;
+    z-index: 5;
+  }
+  @keyframes tutorial-pulse {
+    from { box-shadow: 0 0 4px 1px rgba(255,210,90,0.5); }
+    to { box-shadow: 0 0 14px 4px rgba(255,210,90,0.95); }
+  }
+  #tutorial-guide {
+    position: fixed;
+    left: 0.6rem; right: 0.6rem;
+    bottom: 4.6rem;
+    z-index: 300;
+    display: none;
+    align-items: flex-start;
+    gap: 0.6rem;
+    background: rgba(16,20,38,0.96);
+    border: 1px solid var(--gold);
+    border-radius: 12px;
+    padding: 0.7rem 0.8rem;
+    box-shadow: 0 6px 24px rgba(0,0,0,0.55);
+  }
+  #tutorial-guide .tutorial-face {
+    font-size: 1.7rem; flex-shrink: 0; line-height: 1.2;
+  }
+  #tutorial-guide .tutorial-body { flex: 1; min-width: 0; }
+  #tutorial-guide .tutorial-name {
+    color: var(--gold); font-size: 0.72rem; font-weight: 700; margin-bottom: 0.15rem;
+  }
+  #tutorial-guide-text {
+    color: var(--text); font-size: 0.88rem; line-height: 1.55;
+  }
+  #tutorial-guide .tutorial-btns {
+    display: flex; flex-direction: column; gap: 0.4rem; flex-shrink: 0;
+  }
+  #tutorial-next-btn {
+    padding: 0.45rem 1rem; background: var(--accent); border: none;
+    border-radius: 6px; color: #fff; cursor: pointer;
+    font-size: 0.85rem; font-weight: 700; white-space: nowrap;
+  }
+  #tutorial-skip-btn {
+    padding: 0.35rem 0.7rem; background: transparent;
+    border: 1px solid var(--border); border-radius: 6px;
+    color: var(--text2); cursor: pointer; font-size: 0.72rem; white-space: nowrap;
+  }
+  #tutorial-first-prompt {
+    position: fixed; inset: 0; z-index: 400;
+    display: none; align-items: center; justify-content: center;
+    background: rgba(0,0,0,0.65); padding: 1rem;
+  }
+  #tutorial-first-prompt .tutorial-first-card {
+    background: var(--bg2); border: 1px solid var(--gold); border-radius: 14px;
+    padding: 1.2rem; max-width: 340px; width: 100%; text-align: center;
+    display: flex; flex-direction: column; gap: 0.8rem;
+  }
+  .overlay .overlay-sub {
+    color: var(--text); font-size: 0.9rem; text-align: center;
+    padding: 0 1.2rem; line-height: 1.6;
+  }
+
   /* Tooltip */
   .tooltip {
     position: fixed;
@@ -1449,6 +1518,13 @@
 <div id="screen-title" class="screen active">
   <img class="title-bg-img" src="title.jpg" alt="タイトル" onerror="this.style.display='none'">
   <div class="mode-select-wrap">
+    <button class="mode-btn tutorial-mode" id="btn-tutorial" onclick="startTutorial()">
+      <span class="mode-icon">🌸</span>
+      <div class="mode-info">
+        <div class="mode-name">チュートリアル</div>
+        <div class="mode-desc">はじめての方はこちら。操作しながら基本を覚えよう。</div>
+      </div>
+    </button>
     <button class="mode-btn ai-mode" onclick="selectMode('ai')">
       <span class="mode-icon">🤖</span>
       <div class="mode-info">
@@ -1463,7 +1539,18 @@
         <div class="mode-desc">ルームを作成して友人と対戦しよう。</div>
       </div>
     </button>
-    <div style="text-align:center;font-size:0.7rem;color:rgba(0,0,0,0.45);">Ver. 2026.12.18a</div>
+    <div style="text-align:center;font-size:0.7rem;color:rgba(0,0,0,0.45);">Ver. 2026.12.18b</div>
+  </div>
+</div>
+
+<!-- ===== チュートリアル初回誘導 ===== -->
+<div id="tutorial-first-prompt">
+  <div class="tutorial-first-card">
+    <div style="font-size:2rem;">🌸</div>
+    <div style="color:var(--gold);font-weight:700;">はじめて遊ぶ方へ</div>
+    <div style="color:var(--text);font-size:0.88rem;line-height:1.6;">アザレアが案内するチュートリアルで、操作しながら基本を覚えられます。</div>
+    <button onclick="startTutorial()" style="padding:0.65rem;background:linear-gradient(135deg,#7a5cff,#4a9eff);border:none;border-radius:8px;color:#fff;font-weight:700;cursor:pointer;">チュートリアルをはじめる</button>
+    <button onclick="tutorialDismissFirstPrompt()" style="padding:0.45rem;background:transparent;border:1px solid var(--border);border-radius:8px;color:var(--text2);cursor:pointer;">スキップ</button>
   </div>
 </div>
 
@@ -1701,8 +1788,23 @@
     <button class="btn-cancel" id="btn-cancel-target-prompt">キャンセル</button>
   </div>
 
+  <!-- チュートリアル案内（アザレアの吹き出し） -->
+  <div id="tutorial-guide">
+    <div class="tutorial-face">🌸</div>
+    <div class="tutorial-body">
+      <div class="tutorial-name">アザレア</div>
+      <div id="tutorial-guide-text"></div>
+    </div>
+    <div class="tutorial-btns">
+      <button id="tutorial-next-btn" onclick="tutorialNext()">次へ</button>
+      <button id="tutorial-skip-btn" onclick="skipTutorial()">スキップ</button>
+    </div>
+  </div>
+
   <div class="overlay" id="game-overlay">
     <h2 id="overlay-title">VICTORY</h2>
+    <div class="overlay-sub" id="overlay-sub"></div>
+    <button class="btn-restart" id="btn-tutorial-easy" style="display:none;" onclick="startEasyPresetGame()">「やさしい」AI戦に挑戦</button>
     <button class="btn-restart" id="btn-restart">もう一度プレイ</button>
   </div>
 </div>
@@ -1721,6 +1823,7 @@
 <script src="effects.js"></script>
 <script src="ai.js"></script>
 <script src="ui.js"></script>
+<script src="tutorial.js"></script>
 <script src="game_sync.js"></script>
 <script src="online.js"></script>
 
