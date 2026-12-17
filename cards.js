@@ -115,6 +115,7 @@ const ALL_CARDS = [
   {id:'c114', cost:3, name:'ムニン', type:'ユニット', atk:2, hp:3, keyword:'', trigger:'登場時', effect:'登場時、自分の墓地のスペル1枚を選んで手札に加える', aiRole:'', effects:[{trigger:'battlecry',kind:'recoverSpell'}]},
   {id:'c115', cost:2, name:'マナシールド', type:'陣地', atk:0, hp:0, keyword:'', trigger:'自ターン開始時', effect:'あなたが受けるダメージは2軽減される。あなたのターン開始時、マナを1消費する。払えなければ破壊される', aiRole:'manaShield', effects:[{trigger:'aura',kind:'damageReduction',amount:2,stack:true},{trigger:'sot',kind:'upkeep',amount:1}]},
   {id:'c116', cost:6, name:'ケルベロス', type:'ユニット', atk:3, hp:7, keyword:'守護', trigger:'', effect:'このユニットが受けるダメージは3以下になる', aiRole:'', effects:[{trigger:'aura',kind:'damageCap',amount:3}]},
+  {id:'c117', cost:2, name:'レプラホーン', type:'ユニット', atk:1, hp:1, keyword:'', trigger:'登場時', effect:'登場時、あなたのユニット1体に装甲:1を与える', aiRole:'', effects:[{trigger:'battlecry',kind:'grantArmor',amount:1,anim:true,target:{side:'ally',zone:'unit',select:'choose',count:1},ai:{easy:'armorAllyEasy',normal:'armorAlly',hard:'armorAlly'},log:'レプラホーン登場時：「{target}」に装甲:1を与えた（装甲:{amount}）',logClass:'heal'}]},
 ];
 
 // トークンコスト（将来バウンスで手札に戻したときの出し直しコスト）。

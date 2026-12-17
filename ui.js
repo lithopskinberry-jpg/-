@@ -245,7 +245,7 @@ function updateDragAttack(e) {
         atkHp: displayHp(attacker, G.player),
         // 障壁があるとダメージも必殺も無効化されるので倒せない
         lethal: !(def.keyword?.includes('障壁') && !def.shieldBroken) &&
-          ((attacker.keyword?.includes('必殺') && atkVal > 0) || displayHp(def, G.enemy) <= cappedUnitDamage(def, atkVal)),
+          ((attacker.keyword?.includes('必殺') && cappedUnitDamage(def, atkVal) > 0) || displayHp(def, G.enemy) <= cappedUnitDamage(def, atkVal)),
       };
     }
     prev.textContent = dragAttackPreviewText(
@@ -1144,7 +1144,7 @@ function renderField(elId, field, isPlayer) {
       cardEl.innerHTML = `
         <div class="gc-cost ${effectiveCost(card) > (G.isPlayerTurn ? G.player.mana : G.enemy.mana) ? 'cant-pay' : ''}">${effectiveCost(card)}</div>
         <div class="gc-art"><img src="card/${card.id}.jpg" alt="${card.name}" onerror="this.parentElement.innerHTML='<div style=\'display:flex;align-items:center;justify-content:center;height:100%;font-size:1.4rem;\'>⚔️</div>'"></div>
-        <div class="gc-stats"><span class="atk">${dAtk}</span><span class="hp-stat ${card.currentHp < card.hp ? 'hurt' : ''}">${dHp}</span></div>
+        <div class="gc-stats"><span class="atk">${dAtk}</span>${unitArmor(card) > 0 ? `<span class="armor">装甲:${unitArmor(card)}</span>` : ''}<span class="hp-stat ${card.currentHp < card.hp ? 'hurt' : ''}">${dHp}</span></div>
       `;
     } else {
       // スペル・陣地：画像＋コストのみ（スタッツなし）
@@ -1194,6 +1194,17 @@ function renderField(elId, field, isPlayer) {
           ? `<div class="gc-stats"><span class="atk">${pending.card.atk}</span><span class="hp-stat">${pending.card.hp}</span></div>`
           : '');
       slotEls[pending.slot].appendChild(ghost);
+      // 登場時効果で自身も対象にできる場合（c117レプラホーン等）は、
+      // 配置中の姿そのものをタップして自身を選べる
+      const pendingChoose = G.phase === 'targeting' && pending.card
+        ? getChooseEffect(pending.card) : null;
+      if (pendingChoose && pending.card.type === 'ユニット' &&
+          pendingChoose.target.side !== 'enemy' &&
+          (pendingChoose.target.zone === 'unit' || pendingChoose.target.zone === 'unitOrShrine') &&
+          !pendingChoose.target.excludeSelf) {
+        ghost.classList.add('targetable');
+        ghost.onclick = () => onClickTarget({type: 'self', isAlly: true});
+      }
     }
   }
 }
@@ -1403,7 +1414,8 @@ function showCardDetail(card, pl) {
       dAtk = card.atk;
       dHp  = card.hp;
     }
-    document.getElementById('cdt-stats').textContent = `ATK ${dAtk}  /  HP ${dHp}`;
+    document.getElementById('cdt-stats').textContent =
+      `ATK ${dAtk}  /  HP ${dHp}` + (unitArmor(card) > 0 ? `  /  装甲:${unitArmor(card)}` : '');
   } else {
     document.getElementById('cdt-stats').textContent = '';
   }
@@ -1422,6 +1434,7 @@ function addTooltip(el, card) {
 
   const parts = [];
   if (card.keyword) parts.push(`[${card.keyword}]`);
+  if (typeof unitArmor === 'function' && unitArmor(card) > 0) parts.push(`装甲:${unitArmor(card)}`);
   if (card.trigger) parts.push(`◆${card.trigger}`);
   if (card.effect) parts.push(card.effect);
   if (parts.length === 0) return;

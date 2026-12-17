@@ -85,6 +85,7 @@ function serializeState(G) {
       sleepSkipEot: c.sleepSkipEot || 0, // バンシーの長期睡眠の残りスキップ回数
       hasAttacked: !!c.hasAttacked,
       shieldBroken: !!c.shieldBroken,
+      armor: c.armor || 0, // 付与された装甲（両画面で一致させる）
       isToken: !!(c._isToken || c.isToken ||
         (typeof c.id === 'string' && c.id.startsWith('tok_'))),
       slot: c._slot, // 盤面5枠の位置（両画面で配置を揃える）
@@ -628,6 +629,9 @@ function resolveTarget(targetType, targetSide, targetIdx, targetIdxs, isGuestPer
   const oppField  = G.enemy.field;
 
   switch (targetType) {
+    case 'self':
+      // 登場したユニット自身が対象（c117レプラホーン等）
+      return { type: 'self', isAlly: true };
     case 'face':
       return { type: 'face' };
 

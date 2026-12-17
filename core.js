@@ -436,6 +436,7 @@ function createBoardCard(card) {
     hasAttacked: false,
     tempBuffs: [],
     shieldBroken: false, // for 障壁
+    armor: 0, // 付与された装甲（場を離れると消える。手札の状態は持ち越さない）
   };
 }
 
@@ -854,9 +855,17 @@ function unitDamageCap(unit) {
     .map(e => e.amount);
   return caps.length ? Math.min(...caps) : Infinity;
 }
-// 上限適用後の実ダメージ
+// 付与された装甲の値（無効化済みは0。装甲は場にいる間だけ有効な付与効果）
+function unitArmor(unit) {
+  if (!unit || unit.effect === '【無効化済み】') return 0;
+  return Math.max(0, unit.armor || 0);
+}
+// 実ダメージ：元カードの上限（ケルベロス等）→ 付与された装甲で軽減、の順。
+// 障壁の無効化は各経路でこの前に判定する。0未満にはならない。
+// 戦闘・反撃・スペル・全体・シジル・連続ダメージ・貫通超過・AI評価・
+// ドラッグプレビューはすべてこの共通経路を通る。
 function cappedUnitDamage(unit, amount) {
-  return Math.min(amount, unitDamageCap(unit));
+  return Math.max(0, Math.min(amount, unitDamageCap(unit)) - unitArmor(unit));
 }
 
 // ユニットが貫通を持つか（自身のキーワード or 騒乱スタンピードオーラ）
@@ -1189,6 +1198,16 @@ function resolveDeclaredTargets(pl, source, effect, target) {
       }
       return [];
     }
+    // 登場したユニット自身を対象にする場合（c117レプラホーン等）。
+    // 対象選択時点ではまだ場に出ていないため、実行時の source で解決する。
+    if (target && target.type === 'self') {
+      if (!source || source.type !== 'ユニット') return [];
+      if (t.zone && t.zone !== 'unit' && t.zone !== 'unitOrShrine') return [];
+      if (t.side === 'enemy') return [];
+      if (t.excludeSelf) return [];
+      if (!pl.field.includes(source)) return [];
+      return [{type: 'unit', card: source}];
+    }
     if (target && target.card && (target.card.type === 'ユニット' || target.card.type === '陣地')) {
       const zoneOk = t.zone === 'unitOrShrine' ? true
         : t.zone === 'shrine' ? target.card.type === '陣地'
@@ -1267,6 +1286,7 @@ function makeBouncedHandCard(unit) {
     base.cost = TOKEN_COSTS[base.id] ?? 0;
   }
   const hand = {...base, uid: Math.random()};
+  delete hand.armor; // 装甲は場を離れたら消える
   if (wasToken) hand._isToken = true;
   return hand;
 }
@@ -1340,6 +1360,15 @@ function applyDeclaredEffect(pl, source, effect, target) {
           tgt.card.currentAtk += effect.atk || 0;
           tgt.card.currentHp += effect.hp || 0;
           tgt.card.hp += effect.hp || 0;
+          if (effect.anim) animBuff(tgt.card);
+        }
+        break;
+      case 'grantArmor':
+        // 装甲付与（c117レプラホーン）：バフ扱いなので障壁は剥がれない。
+        // 重ねがけで累積し、場を離れる／無効化されると消える。
+        if (tgt && tgt.type === 'unit') {
+          tgt.card.armor = (tgt.card.armor || 0) + (effect.amount || 0);
+          logAmount = tgt.card.armor;
           if (effect.anim) animBuff(tgt.card);
         }
         break;
@@ -1547,8 +1576,9 @@ function applyDeclaredEffect(pl, source, effect, target) {
             checkShield(dt);
             addLog(`「${dt.name}」の障壁がアヌビスの天秤を吸収`, 'damage');
           } else {
-            dt.currentHp -= cappedUnitDamage(dt, effect.amount || 1);
-            addLog(`「${dt.name}」に${effect.amount || 1}点ダメージ`, 'damage');
+            const dtDmg = cappedUnitDamage(dt, effect.amount || 1);
+            dt.currentHp -= dtDmg;
+            addLog(`「${dt.name}」に${dtDmg}点ダメージ`, 'damage');
           }
           const ownerDt = G.enemy.field.includes(dt) ? G.enemy : G.player;
           onCardLeaveField(ownerDt, dt.uid);
@@ -1577,7 +1607,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
               id: 'tok_c78', uid: Math.random(), name: 'キメラ',
               type: 'ユニット', cost: x, atk: x, hp: x,
               currentAtk: x, currentHp: x, keyword: '', trigger: '', effect: '', aiRole: '',
-              sleeping: true, hasAttacked: false // 仕様決定：他のトークンと同じく召喚酔いあり
+              sleeping: true, hasAttacked: false, armor: 0 // 仕様決定：他のトークンと同じく召喚酔いあり。装甲は持ち越さない
             };
             chimera._slot = targetUnit._slot; // 元の枠を引き継ぐ
             targetOwner.field.push(chimera);
@@ -1695,7 +1725,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
         if (tgt && tgt.type === 'unit') {
           if (checkShield(tgt.card)) { logSuppressed = true; break; }
           if (effect.full) applyNullify(tgt.card);
-          else tgt.card.keyword = '';
+          else { tgt.card.keyword = ''; tgt.card.armor = 0; }
         }
         break;
       }
@@ -1754,7 +1784,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
             currentAtk: effect.atk || 2, currentHp: effect.hp || 3,
             keyword: '', trigger: '', effect: '', aiRole: '',
             sleeping: false, hasAttacked: false, shieldBroken: false,
-            tempBuffs: [], _isToken: true,
+            tempBuffs: [], _isToken: true, armor: 0, // 装甲は持ち越さない
           };
           pig._slot = targetUnit._slot; // 元の枠を引き継ぐ
           targetOwner.field.splice(idx, 1, pig);
@@ -2033,7 +2063,9 @@ function buildOnlineAction(type, target, extra) {
   if (typeof Online === 'undefined' || Online.myRole === 'host') return null;
   const actionObj = { type, ...extra };
   if (target) {
-    if (target.type === 'face') {
+    if (target.type === 'self') {
+      actionObj.targetType = 'self';
+    } else if (target.type === 'face') {
       actionObj.targetType = 'face';
     } else if (target.type === 'ally') {
       actionObj.targetType = 'ally-face';
@@ -2305,19 +2337,24 @@ function dealDamageToUnit(unit, amount) {
   if (checkShield(unit)) return 0;
   const ownerPl = G.player.field.includes(unit) ? G.player : G.enemy;
   const hpBonus = getAuraBonus(ownerPl).hp;
+  const afterCap = Math.min(amount, unitDamageCap(unit));
   const capped = cappedUnitDamage(unit, amount);
   const dealt = Math.max(0, Math.min(capped, unit.currentHp + hpBonus));
   unit.currentHp -= capped;
   const displayRemain = Math.max(0, unit.currentHp + hpBonus);
-  if (capped < amount) {
-    addLog(`「${unit.name}」に${capped}点ダメージ（上限で${amount - capped}点軽減） (残HP: ${displayRemain})`, 'damage');
+  const reductions = [];
+  if (afterCap < amount) reductions.push(`上限で${amount - afterCap}点軽減`);
+  if (capped < afterCap) reductions.push(`装甲で${afterCap - capped}点軽減`);
+  if (reductions.length > 0) {
+    addLog(`「${unit.name}」に${capped}点ダメージ（${reductions.join('・')}） (残HP: ${displayRemain})`, 'damage');
   } else {
     addLog(`「${unit.name}」に${capped}点ダメージ (残HP: ${displayRemain})`, 'damage');
   }
   animDamage(unit); // ダメージフラッシュ
 
-  // ユニット被ダメ時リスナー発火（そのユニットのオーナー側のリスナーを呼ぶ）
-  [...ownerPl.unitDamagedListeners].forEach(l => l.fn(unit));
+  // ユニット被ダメ時リスナー発火（そのユニットのオーナー側のリスナーを呼ぶ）。
+  // 装甲等で実ダメージ0なら発火しない（必殺・ドレインと同じ実ダメージ基準）
+  if (capped > 0) [...ownerPl.unitDamagedListeners].forEach(l => l.fn(unit));
   return dealt;
 }
 

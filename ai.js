@@ -479,6 +479,24 @@ function getDeclaredBattlecryTarget(card, ai, player, difficulty) {
     const best = [...allies].sort((a, b) => score(b) - score(a))[0];
     return {type: 'unit', card: best, isAlly: true};
   }
+  if (policy === 'armorAllyEasy' || policy === 'armorAlly') {
+    // c117レプラホーン：味方ユニットに装甲:1。対象はレプラ自身も含む。
+    // 味方がいなければ自身に付ける。
+    const allies = ai.field.filter(c => c.type === 'ユニット');
+    if (allies.length === 0) return {type: 'self', isAlly: true};
+    if (policy === 'armorAllyEasy') {
+      const strongest = [...allies].sort((a, b) => b.currentAtk - a.currentAtk)[0];
+      return {type: 'unit', card: strongest, isAlly: true};
+    }
+    // ふつう/つよい：価値の高い味方（守護は特に）を優先。装甲が既に厚い相手は少し割引。
+    const score = (u) => aiUnitValue(u, ai)
+      + ((u.keyword || '').includes('守護') ? 2.0 : 0)
+      - unitArmor(u) * 0.5;
+    const best = [...allies].sort((a, b) => score(b) - score(a))[0];
+    // 味方がごく弱いだけなら、1/1の自身に付けて生き残らせる方がよい
+    if (score(best) < 2.0) return {type: 'self', isAlly: true};
+    return {type: 'unit', card: best, isAlly: true};
+  }
   if (policy === 'bounceHighestAtk' || policy === 'bounceBest') {
     // c106カリュブディス：敵ユニット一体を手札に戻す。対象なしなら本体として出す
     if (enemyUnits.length === 0) return null;
@@ -979,6 +997,7 @@ function aiUnitValue(unit, ownerPl) {
   if (kw.includes('障壁') && !unit.shieldBroken) val += 1.2;
   if (kw.includes('隠密')) val += 0.8;
   if (kw.includes('貫通')) val += 0.8;
+  val += unitArmor(unit) * 1.2; // 装甲は被ダメージ軽減分だけ価値がある
   if (unit.aiRole === 'healSynergy') val += 2.5;
   if (unit.aiRole === 'spellSynergy') val += 2.0;
   if (unit.aiRole === 'trap') val += 2.0;

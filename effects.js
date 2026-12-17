@@ -80,6 +80,7 @@ function applyNullify(unit) {
   }
   // 無効化フラグを立てる（リスナー系はfn内のチェックで自動停止する）
   unit.keyword = '';
+  unit.armor = 0; // 付与された装甲も消える
   unit.trigger = '';
   unit.effect  = '【無効化済み】';
   unit.aiRole  = '';
