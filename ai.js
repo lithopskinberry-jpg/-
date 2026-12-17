@@ -453,7 +453,9 @@ function getDeclaredBattlecryTarget(card, ai, player, difficulty) {
   if (effects.length === 0) return undefined;
   const effect = effects[0];
   if (!effect.target || effect.target.select !== 'choose') return null;
-  const enemyUnits = player.field.filter(c => c.type === 'ユニット');
+  // 睡眠効果は睡眠無効オーラ下の敵には効かない（障壁も剥がれない）ので対象にしない
+  const enemyUnits = player.field.filter(c => c.type === 'ユニット' &&
+    !(effect.kind === 'sleep' && hasSleepImmunity(player)));
   const policy = effect.ai && (effect.ai[difficulty] || effect.ai.normal);
   if (policy === 'multiHighestAtk') {
     // 複数対象（c82）：ATK高い順に count 体。1体なら単体、0体なら対象なし
@@ -524,6 +526,7 @@ function getDeclaredBattlecryTarget(card, ai, player, difficulty) {
   } else if (policy === 'highestAtkEnemyOrFace') {
     t = [...enemyUnits].sort((a, b) => b.currentAtk - a.currentAtk)[0];
   }
+  if (!t && effect.kind === 'sleep') return null; // 睡眠対象なし／全員無効なら本体のみ出す
   return t ? {type: 'unit', card: t} : {type: 'face'};
 }
 
@@ -727,9 +730,26 @@ function aiCardValue(card, ai, player) {
   }
   const eotKind = (getCardEffects(card, 'eot')[0] || {}).kind;
   if (eotKind === 'sleep') {
-    // アルラウネ：起きている敵がいるほど、盤面に残して眠らせる価値が高い
-    const awakeEnemies = player.field.filter(c => c.type === 'ユニット' && !c.sleeping).length;
+    // アルラウネ：起きている敵がいるほど、盤面に残して眠らせる価値が高い。
+    // 相手に睡眠無効オーラがあれば眠らせられないので価値を下げる
+    const awakeEnemies = hasSleepImmunity(player) ? 0
+      : player.field.filter(c => c.type === 'ユニット' && !c.sleeping).length;
     val += awakeEnemies > 0 ? Math.min(awakeEnemies, 3) : -1;
+  }
+  // 睡眠無効オーラ（ポルターガイスト／クイックシルバー）：味方全員が即攻撃できる。
+  // 眠っている味方・手札のユニットが多いほど先に出す価値が高い。2枚目は割引。
+  if (getCardEffects(card, 'aura').some(e => e.kind === 'sleepImmunity')) {
+    if (hasSleepImmunity(ai)) {
+      val -= 2;
+    } else {
+      const sleepingAllies = ai.field.filter(c => c.type === 'ユニット' && c.sleeping && !c.hasAttacked).length;
+      const handUnits = ai.hand.filter(c => c.type === 'ユニット' && c !== card).length;
+      val += 2 + sleepingAllies * 1.0 + Math.min(handUnits, 3) * 0.5;
+    }
+  }
+  // 死亡時にカードを手札に加える（ポルターガイスト）：倒されても仕事をする分
+  if (getCardEffects(card, 'deathrattle').some(e => e.kind === 'addCardToHand')) {
+    val += ai.hand.length >= 7 ? 0.5 : 1.5;
   }
   if (eotKind === 'heal') {
     // ブラウニー：傷ついた味方がいるときに出す価値を少し上げる
@@ -998,6 +1018,12 @@ function aiUnitValue(unit, ownerPl) {
   if (kw.includes('隠密')) val += 0.8;
   if (kw.includes('貫通')) val += 0.8;
   val += unitArmor(unit) * 1.2; // 装甲は被ダメージ軽減分だけ価値がある
+  // 睡眠無効オーラ源は味方全員の即攻撃を支えるので除去優先度が高い
+  if (unit.effect !== '【無効化済み】' &&
+      getCardEffects(unit, 'aura').some(e => e.kind === 'sleepImmunity')) val += 2.5;
+  // 死亡時にカードを手札に加えるユニットは倒しても得をしにくい
+  if (unit.effect !== '【無効化済み】' &&
+      getCardEffects(unit, 'deathrattle').some(e => e.kind === 'addCardToHand')) val += 1.5;
   if (unit.aiRole === 'healSynergy') val += 2.5;
   if (unit.aiRole === 'spellSynergy') val += 2.0;
   if (unit.aiRole === 'trap') val += 2.0;

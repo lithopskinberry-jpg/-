@@ -83,6 +83,7 @@ function serializeState(G) {
       currentHp:  c.currentHp  !== undefined ? c.currentHp  : c.hp,
       sleeping: !!c.sleeping,
       sleepSkipEot: c.sleepSkipEot || 0, // バンシーの長期睡眠の残りスキップ回数
+      sleepAttacked: !!c.sleepAttacked, // hasAttackedが睡眠由来か（オーラ起床で解除可）
       hasAttacked: !!c.hasAttacked,
       shieldBroken: !!c.shieldBroken,
       armor: c.armor || 0, // 付与された装甲（両画面で一致させる）

@@ -21,6 +21,12 @@ const LISTENER_TRIGGERS = {
 function onCardEnterField(pl, bc) {
   const uid = bc.uid;
 
+  // 睡眠無効オーラ（ポルターガイスト等）：オーラ源が出たら眠っている味方を
+  // 全員起こし、オーラ下で召喚された味方（自身・トークン・奪取含む）も
+  // 召喚酔いなしにする。睡眠で付いた攻撃済み扱いも解除する
+  // （実際に攻撃済みのユニットは再攻撃できない）。
+  wakeAlliesUnderSleepImmunity(pl);
+
   // 宣言駆動リスナー：カード定義の effects（trigger が上記いずれか）を登録する。
   // オンライン同期で effects が落ちても id から定義を引き直せる（getCardEffects）。
   getCardEffects(bc).forEach(effect => {
@@ -122,12 +128,19 @@ function triggerOppStartOfTurn(pl) {
 function triggerEndOfTurn(pl) {
   // ターン終了時に睡眠を解除。ただし長期睡眠（バンシー）は
   // sleepSkipEot の回数だけ解除をスキップして持続する
+  const sleepImmune = hasSleepImmunity(pl);
   pl.field.forEach(c => {
-    if ((c.sleepSkipEot || 0) > 0) {
+    if (sleepImmune) {
+      // 睡眠無効オーラ下では長期睡眠（バンシー）も持続しない
+      c.sleepSkipEot = 0;
+      c.sleeping = false;
+      if (c.sleepAttacked) { c.hasAttacked = false; c.sleepAttacked = false; }
+    } else if ((c.sleepSkipEot || 0) > 0) {
       c.sleepSkipEot--;
       c.sleeping = true;
     } else {
       c.sleeping = false;
+      c.sleepAttacked = false; // 自然起床。hasAttackedは次ターン開始時にリセット
     }
   });
   // リスナー方式に統一（登録順に処理）

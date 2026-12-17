@@ -433,6 +433,7 @@ function createBoardCard(card) {
     currentAtk: card.atk,
     sleeping: true, // summoning sickness
     sleepSkipEot: 0, // バンシー等の長期睡眠：持ち主ターン終了時の解除をスキップする回数
+    sleepAttacked: false, // hasAttacked が睡眠効果で付いたものか（オーラ起床時に解除してよいか）
     hasAttacked: false,
     tempBuffs: [],
     shieldBroken: false, // for 障壁
@@ -779,7 +780,7 @@ function startTurn() {
   if (!isFirstPlayerFirstTurn && !isFirstEnemyFirstTurn) drawCard(pl);
 
   // hasAttackedフラグのみリセット（sleepingはターン終了時に解除）
-  pl.field.forEach(c => { c.hasAttacked = false; });
+  pl.field.forEach(c => { c.hasAttacked = false; c.sleepAttacked = false; });
 
   // Trigger start-of-turn effects
   triggerStartOfTurn(pl);
@@ -866,6 +867,37 @@ function unitArmor(unit) {
 // ドラッグプレビューはすべてこの共通経路を通る。
 function cappedUnitDamage(unit, amount) {
   return Math.max(0, Math.min(amount, unitDamageCap(unit)) - unitArmor(unit));
+}
+
+// 睡眠無効オーラ（ポルターガイスト／クイックシルバー等）：
+// そのプレイヤーの場に、無効化されていないオーラ源がいるか。
+// 召喚酔いも「睡眠」なので、オーラ下では味方全員が即攻撃できる。
+function hasSleepImmunity(pl) {
+  if (!pl || !pl.field) return false;
+  return pl.field.some(c => c.type === 'ユニット' &&
+    c.effect !== '【無効化済み】' &&
+    getCardEffects(c, 'aura').some(e => e.kind === 'sleepImmunity'));
+}
+// ユニットが睡眠無効オーラ下にあるか（持ち主の場で判定）
+function isSleepImmuneUnit(unit) {
+  if (!unit) return false;
+  const ownerPl = G.player.field.includes(unit) ? G.player
+    : G.enemy.field.includes(unit) ? G.enemy : null;
+  return !!ownerPl && hasSleepImmunity(ownerPl);
+}
+// オーラ下の味方を全員起こす（長期睡眠の残りも解除）。
+// 睡眠効果で付いた攻撃済み扱い（sleepAttacked）は解除してそのターンに
+// 攻撃できるようにする（メタカードとしての意味）。ただし実際に攻撃して
+// 付いた hasAttacked は維持し、2回目の攻撃はできない。
+// オーラが消えても、起きている味方は眠り直さない。
+function wakeAlliesUnderSleepImmunity(pl) {
+  if (!hasSleepImmunity(pl)) return;
+  pl.field.forEach(c => {
+    if (c.type !== 'ユニット') return;
+    c.sleeping = false;
+    c.sleepSkipEot = 0;
+    if (c.sleepAttacked) { c.hasAttacked = false; c.sleepAttacked = false; }
+  });
 }
 
 // ユニットが貫通を持つか（自身のキーワード or 騒乱スタンピードオーラ）
@@ -1418,6 +1450,21 @@ function applyDeclaredEffect(pl, source, effect, target) {
           pl.hand.push({...effect.token, type: 'ユニット', trigger: '', effect: '', aiRole: '', _isToken: true, uid: Math.random()});
         }
         break;
+      case 'addCardToHand': {
+        // ポルターガイスト死亡時等：通常カード1枚を手札に加える。
+        // 手札上限ならバーン（墓地へ）。デッキ枚数制限は超えてよい。
+        const def = ALL_CARDS.find(c => c.id === effect.cardId);
+        if (!def) { logSuppressed = true; break; }
+        if (pl.hand.length >= 7) {
+          sendToGraveyard(pl, def);
+          addLog(`手札上限のため「${def.name}」を手札に加えられなかった`, 'damage');
+          logSuppressed = true;
+        } else {
+          pl.hand.push({...def, uid: Math.random()});
+          if (pl === G.player) renderHand();
+        }
+        break;
+      }
       case 'discardRandom': {
         const n = Math.min(effect.amount || 1, opp.hand.length);
         for (let i = 0; i < n; i++) {
@@ -1479,9 +1526,21 @@ function applyDeclaredEffect(pl, source, effect, target) {
         break;
       case 'sleep':
         if (tgt && tgt.type === 'unit') {
+          // 睡眠無効オーラ下では睡眠にならず、攻撃済み扱いも付かない。
+          // 障壁より先に判定するので障壁も剥がれない（無駄撃ちになるだけ）。
+          if (isSleepImmuneUnit(tgt.card)) {
+            addLog(`「${tgt.card.name}」は睡眠にならなかった`, 'important');
+            logSuppressed = true;
+            break;
+          }
           if (checkShield(tgt.card)) { logSuppressed = true; break; }
           tgt.card.sleeping = true;
-          tgt.card.hasAttacked = true;
+          // 攻撃済み扱いを付ける。すでに攻撃して付いていた場合は
+          // sleepAttacked を立てない（オーラで起きても再攻撃できない）
+          if (!tgt.card.hasAttacked) {
+            tgt.card.hasAttacked = true;
+            tgt.card.sleepAttacked = true;
+          }
           if (effect.sleepUntil === 'nextOwnerTurnEnd') {
             // バンシー：対象の持ち主の「次のターン終了時」まで持続。
             // 持ち主のターン中に付いた場合は、そのターン終了時の解除を1回スキップする。
@@ -1611,6 +1670,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
             };
             chimera._slot = targetUnit._slot; // 元の枠を引き継ぐ
             targetOwner.field.push(chimera);
+            wakeAlliesUnderSleepImmunity(targetOwner); // 睡眠無効オーラ下なら召喚酔いなし
             addLog(`${actorLabel(targetOwner)}の場に${x}/${x}キメラ召喚`, 'important');
           }
           renderAll();
@@ -1637,12 +1697,15 @@ function applyDeclaredEffect(pl, source, effect, target) {
           if (stealIdx < 0) { logSuppressed = true; break; }
           onCardLeaveField(opp, stealTarget.uid);
           opp.field.splice(stealIdx, 1);
-          stealTarget.sleeping = true;
+          // 奪取先に睡眠無効オーラがあれば睡眠は付かない（攻撃済み扱いは付く）
+          stealTarget.sleeping = !hasSleepImmunity(pl);
+          stealTarget.sleepSkipEot = 0;
           stealTarget.hasAttacked = true;
+          stealTarget.sleepAttacked = false; // 奪取の攻撃済みはオーラでも解除しない
           stealTarget.uid = Math.random(); // UIDを更新
           pl.field.push(stealTarget);
           onCardEnterField(pl, stealTarget);
-          addLog(`「${stealTarget.name}」を奪取！自分の場に移した（睡眠）`, 'important');
+          addLog(`「${stealTarget.name}」を奪取！自分の場に移した${stealTarget.sleeping ? '（睡眠）' : ''}`, 'important');
           renderAll();
         }
         break;
@@ -2827,6 +2890,7 @@ function executeAttack(atkPl, attacker, defPl, target) {
   }
 
   attacker.hasAttacked = true;
+  attacker.sleepAttacked = false; // 実際に攻撃したので睡眠由来ではない
   attacker.sleeping = false;
   G.selectedCard = null;
   G.phase = 'main';
