@@ -1953,7 +1953,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
         break;
       }
       case 'steal': {
-        // c99結束を破壊する話術：相手ユニット一体を自分の場に移し睡眠付与
+        // c99結束を破壊する話術：相手ユニット1体を自分の場に移し睡眠付与
         let stealTarget = (tgt && tgt.type === 'unit') ? tgt.card : null;
         if (!stealTarget) {
           const candidates = opp.field.filter(c => c.type === 'ユニット');
@@ -1988,7 +1988,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
       }
       case 'bounce': {
         // c106カリュブディス（敵）／c107風袋の開放（味方・敵どちらでも）：
-        // ユニット一体を持ち主の手札に戻す。障壁で無効化され障壁も剥がれる
+        // ユニット1体を持ち主の手札に戻す。障壁で無効化され障壁も剥がれる
         // （味方の障壁持ちを対象にした場合も同じ。2026-12-15決定）。
         // 死亡時効果は発動しない。盤面状態はリセットされ、
         // トークンも手札に戻って設定コストで再召喚できる。
@@ -2346,14 +2346,14 @@ function needsTarget(card) {
   // 宣言のないカード向けの従来フォールバック（現在は全カード宣言済み）
   if (card.type === 'ユニット') {
     if (card.trigger === '登場時' && card.effect.includes('相手')) return true;
-    if (card.trigger === '登場時' && card.effect.includes('敵ユニット一体')) {
+    if (card.trigger === '登場時' && card.effect.includes('敵ユニット1体')) {
       return G.enemy.field.some(c => c.type === 'ユニット');
     }
     return false;
   }
   if (card.type === '陣地') return false;
   if (card.type === 'スペル') {
-    const needTarget = ['ユニット一体', '対象', '相手または', 'プレイヤー一人', '敵ユニット一体', 'ユニット一体または陣地'];
+    const needTarget = ['ユニット1体', '対象', '相手または', 'プレイヤー一人', '敵ユニット1体', 'ユニット1体または陣地'];
     return needTarget.some(t => card.effect.includes(t));
   }
   return false;
@@ -2579,7 +2579,7 @@ function executePlayCard(pl, handIdx, target, slot) {
       ? declaredChoose.target.zone !== 'face' &&
         !(declaredChoose.target.skipIfNoCandidate && declaredTargetCandidates(declaredChoose).length === 0)
       : hasDeclaredEffects(card, 'play') ? false
-      : ['ユニット一体', '自ユニット一体', '敵ユニット一体', 'ユニット一体または陣地'].some(t => card.effect.includes(t));
+      : ['ユニット1体', '自ユニット1体', '敵ユニット1体', 'ユニット1体または陣地'].some(t => card.effect.includes(t));
     const requiresFaceTarget = declaredChoose
       ? declaredChoose.target.zone === 'face'
       : hasDeclaredEffects(card, 'play') ? false

@@ -1130,13 +1130,13 @@ function renderField(elId, field, isPlayer) {
           }
         } else {
           if (!isPlayer && card.type === 'ユニット') {
-            if (eff.includes('敵ユニット一体') || eff.includes('ユニット一体') || eff.includes('ユニット一体または')) {
+            if (eff.includes('敵ユニット1体') || eff.includes('ユニット1体') || eff.includes('ユニット1体または')) {
               cardEl.classList.add('targetable');
               cardEl.onclick = () => onClickTarget({type:'unit', card, isAlly: false});
             }
           }
           if (isPlayer && card.type === 'ユニット') {
-            if (eff.includes('自ユニット一体')) {
+            if (eff.includes('自ユニット1体')) {
               cardEl.classList.add('targetable');
               cardEl.onclick = () => onClickTarget({type:'unit', card, isAlly: true});
             }

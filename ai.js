@@ -76,7 +76,7 @@ function aiAct() {
         target = getDeclaredBattlecryTarget(c, ai, player, 'easy');
       } else if (c.type === 'ユニット' && c.trigger === '登場時' && c.effect.includes('相手')) {
         target = {type: 'face'};
-      } else if (c.type === 'ユニット' && c.trigger === '登場時' && c.effect.includes('敵ユニット一体')) {
+      } else if (c.type === 'ユニット' && c.trigger === '登場時' && c.effect.includes('敵ユニット1体')) {
         const weakest = player.field.filter(u => u.type === 'ユニット').sort((a,b) => a.currentHp - b.currentHp)[0];
         target = weakest ? {type: 'unit', card: weakest} : null;
       }
@@ -582,7 +582,7 @@ function getDeclaredBattlecryTarget(card, ai, player, difficulty) {
     return {type: 'unit', card: best, isAlly: true};
   }
   if (policy === 'bounceHighestAtk' || policy === 'bounceBest') {
-    // c106カリュブディス：敵ユニット一体を手札に戻す。対象なしなら本体として出す
+    // c106カリュブディス：敵ユニット1体を手札に戻す。対象なしなら本体として出す
     if (enemyUnits.length === 0) return null;
     if (policy === 'bounceHighestAtk') {
       // やさしい：最高ATKを素直に戻す（障壁持ちに吸われることもある）
@@ -1025,7 +1025,7 @@ function aiActNormal(difficulty) {
         target = getDeclaredBattlecryTarget(c, ai, player, difficulty);
       } else if (c.type === 'ユニット' && c.trigger === '登場時' && c.effect.includes('相手')) {
         target = { type:'face' };
-      } else if (c.type === 'ユニット' && c.trigger === '登場時' && c.effect.includes('敵ユニット一体')) {
+      } else if (c.type === 'ユニット' && c.trigger === '登場時' && c.effect.includes('敵ユニット1体')) {
         const t = player.field.filter(c => c.type === 'ユニット').sort((a,b) => b.currentAtk - a.currentAtk)[0];
         target = t ? { type:'unit', card:t } : null;
       }
