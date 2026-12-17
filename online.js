@@ -189,6 +189,7 @@ function hostStartGame(setup) {
     phase: 'main',
     targetingMode: null,
     multiTargetStore: null,
+    waveStore: null,
     discardMode: false,
     aiThinking: false,
     onlineMode: true,

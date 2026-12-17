@@ -3,7 +3,10 @@
 
 // ===== TARGET CLICKING =====
 function onClickTarget(target) {
-  if (G.phase === 'multi-targeting') {
+  if (G.phase === 'wave-targeting') {
+    // 崩壊の波動：両盤面のユニット・陣地をトグル選択（合計完全一致で決定可）
+    toggleWaveTarget(target);
+  } else if (G.phase === 'multi-targeting') {
     // 複数ターゲット選択モード（宣言 target.count > 1。c82ウィリー・ウィンキー）
     if (!G.multiTargetStore || target.type !== 'unit') return;
     const store = G.multiTargetStore;
@@ -352,6 +355,8 @@ function dragPlaySlotFromX(x, rect) {
 // （まず枠に配置し、離してから対象をタップで選ぶ） /
 // 'target'=単体対象スペル / 'multi'=複数対象（c82等）
 function dragPlayMode(card) {
+  // 崩壊の波動：盤面に落としてから捨て札→対象の選択へ進む
+  if (getWaveEffect(card)) return 'wave';
   // 黄泉返り：枠に落としてから墓地のユニットを選ぶ（対象を取る配置と同じ扱い）
   if (getReviveEffect(card)) return 'place';
   if (!needsTarget(card)) return 'play';
@@ -372,6 +377,8 @@ function dragPlayStillPlayable(card) {
   if (searchEff && searchCandidates(G.player, searchEff).length === 0) return false;
   const reviveEff = getReviveEffect(card);
   if (reviveEff && (G.player.field.length >= 5 || graveyardUnits(G.player).length === 0)) return false;
+  const waveEff = getWaveEffect(card);
+  if (waveEff && !waveHasCombo(G.player, card)) return false;
   return true;
 }
 function dragPlayCanStart(card) {
@@ -381,6 +388,7 @@ function dragPlayCanStart(card) {
 // 'handoff'=複数対象の既存UIへ引き継ぎ / 'cancel'
 function dragPlayCommitDecision(mode, inZone, hasHover, candidateCount) {
   if (mode === 'play') return inZone ? 'execute' : 'cancel';
+  if (mode === 'wave') return inZone ? 'wave' : 'cancel';
   if (mode === 'place') return inZone ? 'place' : 'cancel';
   if (!hasHover) return 'cancel';
   if (mode === 'multi') return candidateCount <= 1 ? 'execute' : 'handoff';
@@ -480,6 +488,8 @@ function startDragPlay(d, card, handIdx) {
     G.phase = 'multi-targeting';
     G.multiTargetStore = { card, handIdx, needed: chooseEff.target.count, selected: [] };
     setStatus(`対象へドラッグ（最大${chooseEff.target.count}体・${card.name}）`);
+  } else if (d.mode === 'wave') {
+    setStatus(`「${card.name}」を盤面へドラッグ`);
   } else if (d.mode === 'place') {
     setStatus(`「${card.name}」を置く枠へドラッグ`);
   } else {
@@ -498,7 +508,7 @@ function startDragPlay(d, card, handIdx) {
   const handEl = document.getElementById('player-hand');
   d.sourceEl = handEl && handEl.children[handIdx];
   if (d.sourceEl) d.sourceEl.classList.add('drag-play-source');
-  if (d.mode === 'play' || d.mode === 'place') {
+  if (d.mode === 'play' || d.mode === 'place' || d.mode === 'wave') {
     ['player-field', 'enemy-field'].forEach(id => {
       const el = document.getElementById(id);
       if (el) el.classList.add('drag-drop-zone');
@@ -518,7 +528,7 @@ function updateDragPlay(e) {
   label.style.left = Math.max(80, Math.min(window.innerWidth - 80, e.clientX)) + 'px';
   label.style.top = (e.clientY - d.grabDY) + 'px';
 
-  if (d.mode === 'play' || d.mode === 'place') {
+  if (d.mode === 'play' || d.mode === 'place' || d.mode === 'wave') {
     d.inZone = dragPlayInDropZone(e.clientX, e.clientY, dragPlayDropZoneRect());
     ['player-field', 'enemy-field'].forEach(id => {
       const el = document.getElementById(id);
@@ -537,7 +547,8 @@ function updateDragPlay(e) {
     }
     d.ghost.classList.toggle('ready', d.inZone);
     label.textContent = d.inZone
-      ? (d.mode === 'place' ? '離して配置→対象選択'
+      ? (d.mode === 'wave' ? '離して捨て札選択へ'
+        : d.mode === 'place' ? '離して配置→対象選択'
         : d.slot !== undefined ? '離してこの枠に配置' : '離して使用')
       : '盤面へドラッグ';
   } else {
@@ -666,6 +677,10 @@ function finishDragPlay(commit) {
     // 既存のカード使用経路（AI戦・オンライン sendAction 含む）をそのまま使う
     executePlayCard(G.player, handIdx, d.mode === 'play' ? null : d.hoverTarget,
       d.mode === 'play' ? d.slot : undefined);
+  } else if (decision === 'wave') {
+    // 盤面に落としたら捨て札→対象の選択へ進む（確定まで無消費）
+    document.getElementById('card-confirm-bar').classList.remove('active');
+    startWaveSelection(card, handIdx);
   } else if (decision === 'place') {
     // 枠に配置してから、対象をタップで選ぶ
     document.getElementById('card-confirm-bar').classList.remove('active');
@@ -687,6 +702,7 @@ function finishDragPlay(commit) {
     // キャンセル：手札に戻し、タップ選択時と同じ状態（詳細＋確認バー）に戻す
     G.targetingMode = null;
     G.multiTargetStore = null;
+    G.waveStore = null;
     setConfirmMultiVisible(false);
     clearTargetPrompt();
     G.phase = 'main';
@@ -966,7 +982,8 @@ function renderAll() {
   hpBtn.className = 'ctrl-sigil' + (G.player.sigilUseCount >= G.player.sigilMaxUse || G.player.mana < getSigilCost() ? ' used' : '');
   // discard中はターン終了不可
   const endBtn = document.getElementById('btn-end-turn');
-  if (endBtn) endBtn.disabled = !G.isPlayerTurn || G.phase === 'discard' || G.phase === 'search' || G.gameOver;
+  if (endBtn) endBtn.disabled = !G.isPlayerTurn || G.phase === 'discard' || G.phase === 'search' ||
+    G.phase === 'wave-discard' || G.phase === 'wave-targeting' || G.gameOver;
 
   // Portrait targetable
   const pPortrait = document.getElementById('player-portrait');
@@ -1037,6 +1054,7 @@ function renderField(elId, field, isPlayer) {
   const inAttackSelect = G.isPlayerTurn && G.phase === 'attack-select';
   const inTargeting = G.isPlayerTurn && (G.phase === 'targeting' || G.phase === 'hero-targeting');
   const inMultiTargeting = G.isPlayerTurn && G.phase === 'multi-targeting';
+  const inWaveTargeting = G.isPlayerTurn && G.phase === 'wave-targeting';
 
   field.forEach((card, idx) => {
     const cardEl = document.createElement('div');
@@ -1050,6 +1068,15 @@ function renderField(elId, field, isPlayer) {
     // 守護・障壁の視覚表示
     if (card.type === 'ユニット' && card.keyword?.includes('守護')) cardEl.classList.add('has-guard');
     if (card.type === 'ユニット' && card.keyword?.includes('障壁') && !card.shieldBroken) cardEl.classList.add('has-barrier');
+
+    // 崩壊の波動の対象選択：両盤面のユニット・陣地が対象
+    if (inWaveTargeting && (card.type === 'ユニット' || card.type === '陣地')) {
+      cardEl.classList.add('targetable');
+      if (G.waveStore?.selected.some(t => t.card === card)) {
+        cardEl.classList.add('selected');
+      }
+      cardEl.onclick = () => onClickTarget({type:'unit', card, isAlly: isPlayer});
+    }
 
     // 複数ターゲット選択モード（宣言 target.count > 1。c82ウィリー・ウィンキー）
     if (!isPlayer && inMultiTargeting && card.type === 'ユニット') {
@@ -1120,7 +1147,7 @@ function renderField(elId, field, isPlayer) {
 
     // 対象選択中、対象にできないカードは消さずに薄く表示する
     // （選択中の攻撃者と、ドラッグで攻撃し直せる自ユニットは薄くしない）
-    if ((inAttackSelect || inTargeting || inMultiTargeting) &&
+    if ((inAttackSelect || inTargeting || inMultiTargeting || inWaveTargeting) &&
         !cardEl.classList.contains('targetable') &&
         !cardEl.classList.contains('selected') &&
         !(isPlayer && dragAttackCanStart(card))) {
@@ -1233,8 +1260,10 @@ function renderHand() {
     const searchEff = getSearchEffect(card);
     const noSearchCandidate = !!(searchEff && searchCandidates(G.player, searchEff).length === 0);
     const noReviveCandidate = !!(reviveEff && graveyardUnits(G.player).length === 0);
+    const waveEff = getWaveEffect(card);
+    const noWaveCombo = !!(waveEff && !waveHasCombo(G.player, card));
     const canPlay = effectiveCost(card) <= G.player.mana && G.isPlayerTurn && !fieldFull &&
-      !noSearchCandidate && !noReviveCandidate;
+      !noSearchCandidate && !noReviveCandidate && !noWaveCombo;
     if (canPlay) cardEl.classList.add('playable');
     if (G.selectedCard?.source === 'hand' && G.selectedCard?.idx === idx) cardEl.classList.add('selected');
 
@@ -1252,7 +1281,15 @@ function renderHand() {
       `;
     }
 
-    if (G.phase === 'discard') {
+    if (G.phase === 'wave-discard' && G.waveStore) {
+      // 崩壊の波動：完全一致する組み合わせがある手札だけ捨て札に選べる
+      if (waveDiscardCandidates(G.player, G.waveStore.card).includes(card)) {
+        cardEl.classList.add('targetable');
+        cardEl.onclick = () => chooseWaveDiscard(idx);
+      } else {
+        cardEl.classList.add('not-targetable');
+      }
+    } else if (G.phase === 'discard') {
       cardEl.classList.add('targetable');
       cardEl.onclick = () => {
         addLog(`「${card.name}」を捨てた`, 'damage');
@@ -1685,6 +1722,7 @@ document.addEventListener('DOMContentLoaded', () => {
     G.selectedCard = null;
     G.targetingMode = null;
     G.multiTargetStore = null;
+    G.waveStore = null;
     G.placeSelect = null;
     G.sigilPlaceSelect = null;
     G.pendingSigilId = null;

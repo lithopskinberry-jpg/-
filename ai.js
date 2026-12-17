@@ -241,6 +241,66 @@ function aiShouldUseCoin(ai) {
   return false;
 }
 
+// 崩壊の波動（c122）のAI選択：捨て札×両盤面の完全一致部分集合を全探索し、
+// 敵の破壊利益から捨て札・自軍破壊の損失（死亡時効果の利益含む）を引いて
+// 最も得な組み合わせを返す。損な組み合わせしかなければ null。
+function aiChooseWave(ai, player, waveCard, difficulty) {
+  const field = [...ai.field, ...player.field]
+    .filter(c => c.type === 'ユニット' || c.type === '陣地');
+  if (field.length === 0) return null;
+  const hasBarrier = (u) => u.keyword?.includes('障壁') && !u.shieldBroken;
+  const hasDeathrattle = (u) => u.trigger && u.trigger.includes('死亡時') &&
+    u.effect !== '【無効化済み】';
+  // 場のカード1枚を破壊する損得（正ならAIに得）
+  const destroyScore = (c) => {
+    const isEnemy = player.field.includes(c);
+    if (hasBarrier(c)) return isEnemy ? 1.2 : -1.2; // 障壁剥離のみ
+    if (c.type === '陣地') {
+      const v = 3 + printedCost(c) * 1.0;
+      return isEnemy ? v : -v;
+    }
+    const owner = isEnemy ? player : ai;
+    let v = aiUnitValue(c, owner) + printedCost(c) * 0.5;
+    if (isTokenCard(c)) v -= 1.0;
+    // 死亡時効果は破壊された側の利益になる
+    if (hasDeathrattle(c)) v -= 2.5;
+    return isEnemy ? v : -v;
+  };
+  let best = null;
+  ai.hand.forEach((discardCard, discardIdx) => {
+    if (discardCard === waveCard) return;
+    const total = printedCost(discardCard);
+    if (!(total > 0)) return;
+    // 捨て札の損失（墓地に行く分、黄泉返り・ムニンで拾える可能性は少し差し引く）
+    let discardLoss = total * 1.1 + 1.0;
+    if (discardCard.type === 'ユニット' &&
+        ai.hand.some(c => getReviveEffect(c))) discardLoss -= 1.5;
+    if (discardCard.type === 'スペル' &&
+        ai.field.some(c => c.id === 'c114')) discardLoss -= 1.0;
+    waveExactSubsets(field, total).forEach(subset => {
+      // 敵を1枚も壊さない組み合わせは、自分の死亡時効果狙いのときだけ許す
+      const enemyCount = subset.filter(c => player.field.includes(c)).length;
+      const ownDeathrattle = subset.some(c => ai.field.includes(c) && hasDeathrattle(c));
+      if (enemyCount === 0 && !ownDeathrattle) return;
+      const score = subset.reduce((s, c) => s + destroyScore(c), 0) - discardLoss;
+      if (!best || score > best.score) {
+        best = {
+          score,
+          target: {
+            type: 'wave', discardCard, discardIdx,
+            targets: subset.map(c => ({type: 'unit', card: c, isAlly: ai.field.includes(c)})),
+          },
+        };
+      }
+    });
+  });
+  if (!best) return null;
+  // 閾値：このカード自体（1マナ＋手札1枚）の消費に見合う得があるときだけ使う。
+  // やさしいは少し素直に使うが、損な組み合わせでは使わない。
+  const threshold = difficulty === 'easy' ? 1.0 : difficulty === 'hard' ? 2.5 : 2.0;
+  return best.score >= threshold ? best : null;
+}
+
 // ===== 宣言駆動のAI対象選択（効果統一・移行第一弾） =====
 // effects 宣言の ai.easy / ai.normal ポリシーを読む。宣言がないカードは undefined を返し、
 // 従来のswitchに任せる。null は「今は使わない（手札に残す）」。
@@ -418,6 +478,11 @@ function getDeclaredAITarget(card, ai, player, difficulty) {
       const worthwhile = score(best) >= 7.5 || best.cost >= 5 ||
         (best.trigger && best.trigger.includes('死亡時'));
       return worthwhile ? {type: 'unit', card: best} : null;
+    }
+    case 'waveOrNull': {
+      // c122崩壊の波動：完全一致の組み合わせを探索し、損得が合うときだけ使う
+      const choice = aiChooseWave(ai, player, card, difficulty);
+      return choice ? choice.target : null;
     }
     case 'reviveOrNull': {
       // c120黄泉返り：墓地にユニットがいて場に空きがあるときだけ使う。
@@ -720,6 +785,11 @@ function aiCardValue(card, ai, player) {
     // コイン：使うべきタイミングなら最優先（先に切って大きいカードを出す）、
     // そうでなければ温存する
     val += aiShouldUseCoin(ai) ? 10 : -10;
+  }
+  if (playKind === 'discardDestroyExact') {
+    // 崩壊の波動：得な完全一致の組み合わせがあるときだけ価値がある
+    const choice = aiChooseWave(ai, player, card, 'normal');
+    val += choice ? Math.min(6, choice.score) : -10;
   }
   if (playKind === 'revive') {
     // 黄泉返り：墓地の最良ユニットの価値で評価。候補なし・場満員なら封印

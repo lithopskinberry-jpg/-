@@ -188,6 +188,7 @@ function deserializeState(snap) {
     phase: 'main',
     targetingMode: null,
     multiTargetStore: null,
+    waveStore: null,
     discardMode: false,
     aiThinking: false,
     aiMemory: { prevPlayerField: [], prevPlayerHp: 25, comboTarget: null },
@@ -436,10 +437,16 @@ async function applyGuestAction(type, payload) {
 
   switch (type) {
     case 'play-card': {
-      const { handIdx, targetType, targetSide, targetIdx, targetIdxs, slot } = payload;
+      const { handIdx, targetType, targetSide, targetIdx, targetIdxs, slot, waveDiscardIdx } = payload;
       withGuestPerspective(() => {
         // 対象解決は盤面反転の中で行う（targetSide:'player' はGuestの場）
         const target = resolveTarget(targetType, targetSide, targetIdx, targetIdxs, true);
+        // 崩壊の波動：捨て札index（使用前の手札の並び）を対象情報に載せる。
+        // 完全一致の検証は executePlayCard 側で行い、不一致なら返金される。
+        if (target && Number.isInteger(waveDiscardIdx)) {
+          target.type = 'wave';
+          target.discardIdx = waveDiscardIdx;
+        }
         executePlayCard(G.player, handIdx, target, slot);
       });
       break;

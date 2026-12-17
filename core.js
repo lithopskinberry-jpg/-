@@ -521,6 +521,7 @@ function startGame() {
     phase: 'main',        // main | targeting | hero-targeting | multi-targeting
     targetingMode: null,  // {type, card, source, idx}
     multiTargetStore: null, // {card, handIdx, needed, selected:[]} 複数ターゲット選択用
+    waveStore: null, // {card, handIdx, discardCard, discardIdx, selected:[]} 崩壊の波動選択用
     gameOver: false,
     aiThinking: false,
     discardMode: false,
@@ -1029,19 +1030,26 @@ function showCardConfirm(handIdx) {
   // サーチ（c103/c104）：デッキに候補がなければ使用不可
   const searchEff = getSearchEffect(card);
   const noSearchCandidate = !!(searchEff && searchCandidates(G.player, searchEff).length === 0);
+  // 崩壊の波動（c122）：完全一致する組み合わせが手札と盤面になければ使用不可
+  const waveEff = getWaveEffect(card);
+  const noWaveCombo = !!(waveEff && !waveHasCombo(G.player, card));
   const canPlay = effectiveCost(card) <= G.player.mana && !fieldFull && !noFieldTarget &&
-    !noSearchCandidate && !noReviveCandidate;
+    !noSearchCandidate && !noReviveCandidate && !noWaveCombo;
   playBtn.disabled = !canPlay;
   playBtn.textContent = !canPlay && fieldFull ? 'フィールド満員'
-    : !canPlay && (noFieldTarget || noSearchCandidate || noReviveCandidate) ? '対象なし'
+    : !canPlay && (noFieldTarget || noSearchCandidate || noReviveCandidate || noWaveCombo) ? '対象なし'
     : canPlay ? '召喚・使用' : 'マナ不足';
 
   playBtn.onclick = () => {
     if (effectiveCost(card) > G.player.mana) return;
     if ((card.type === 'ユニット' || card.type === '陣地') && G.player.field.length >= 5) return;
     if (reviveEff && (G.player.field.length >= 5 || graveyardUnits(G.player).length === 0)) return;
+    if (waveEff && !waveHasCombo(G.player, card)) return;
     bar.classList.remove('active');
-    if (reviveEff) {
+    if (waveEff) {
+      // 崩壊の波動：まず捨てる手札を選び、次に合計一致の対象を選ぶ
+      startWaveSelection(card, handIdx);
+    } else if (reviveEff) {
       // 黄泉返り：まず置く枠を選んでから、墓地のユニットを選ぶ
       G.phase = 'place-select';
       G.placeSelect = {card, handIdx};
@@ -1096,6 +1104,7 @@ function cancelCardSelection() {
   G.selectedCard = null;
   G.phase = 'main';
   G.multiTargetStore = null;
+  G.waveStore = null;
   G.placeSelect = null;
   G.sigilPlaceSelect = null;
   G.targetingMode = null;
@@ -1108,6 +1117,7 @@ function cancelCardSelection() {
 
 // 複数ターゲット選択の「決定」処理（宣言 target.count > 1 のカード）
 function confirmMultiTarget() {
+  if (G.waveStore && G.phase === 'wave-targeting') { confirmWaveSelection(); return; }
   if (!G.multiTargetStore) return;
   const {card, handIdx, selected, slot} = G.multiTargetStore;
   // 選択済みターゲットをまとめてapplyBattlecryへ渡す
@@ -1116,6 +1126,77 @@ function confirmMultiTarget() {
   setConfirmMultiVisible(false);
   clearTargetPrompt();
   executePlayCard(G.player, handIdx, {type:'multi', targets: selected}, slot);
+}
+
+// ===== 崩壊の波動（c122）選択フロー =====
+// 捨てる手札 → 合計コスト完全一致の対象（両盤面・枚数無制限）→ 決定。
+// 確定まではマナも手札も消費しないので、キャンセルは無消費。
+function startWaveSelection(card, handIdx) {
+  G.phase = 'wave-discard';
+  G.waveStore = {card, handIdx, discardCard: null, discardIdx: null, selected: []};
+  updateTargetPrompt(card);
+  document.getElementById('ctrl-status').textContent =
+    `捨てる手札を選んでください（${card.name}）`;
+  setConfirmMultiVisible(false);
+  renderAll();
+}
+function waveSelectedSum(store) {
+  return (store.selected || []).reduce((s, t) => s + printedCost(t.card), 0);
+}
+function updateWavePrompt() {
+  const store = G.waveStore;
+  if (!store || !store.discardCard) return;
+  const total = printedCost(store.discardCard);
+  const sum = waveSelectedSum(store);
+  document.getElementById('ctrl-status').textContent =
+    `破壊するカードを選択中：合計${sum} / 目標${total}（「${store.discardCard.name}」を捨てる）` +
+    (sum === total && store.selected.length > 0 ? ' 決定を押してください' : '');
+  setConfirmMultiVisible(sum === total && store.selected.length > 0);
+  ['btn-confirm-multi', 'btn-confirm-multi-prompt'].forEach(id => {
+    const btn = document.getElementById(id);
+    if (btn) btn.onclick = () => confirmMultiTarget();
+  });
+}
+function chooseWaveDiscard(discardIdx) {
+  const store = G.waveStore;
+  if (!store || G.phase !== 'wave-discard') return;
+  const discardCard = G.player.hand[discardIdx];
+  // 完全一致する組み合わせがある手札だけ選べる（コイン等は不可）
+  if (!discardCard || !waveDiscardCandidates(G.player, store.card).includes(discardCard)) return;
+  store.discardCard = discardCard;
+  store.discardIdx = discardIdx;
+  store.selected = [];
+  G.phase = 'wave-targeting';
+  updateTargetPrompt(store.card);
+  updateWavePrompt();
+  renderAll();
+}
+function toggleWaveTarget(target) {
+  const store = G.waveStore;
+  if (!store || G.phase !== 'wave-targeting' || !target || !target.card) return;
+  if (!waveFieldCards().includes(target.card)) return;
+  const alreadyIdx = store.selected.findIndex(t => t.card === target.card);
+  if (alreadyIdx >= 0) store.selected.splice(alreadyIdx, 1);
+  else store.selected.push({type: 'unit', card: target.card, isAlly: target.isAlly});
+  updateWavePrompt();
+  renderAll();
+}
+function confirmWaveSelection() {
+  const store = G.waveStore;
+  if (!store) return;
+  const targetCards = store.selected.map(t => t.card);
+  // 合計が完全一致しない場合は確定できない（選択はそのまま続ける）
+  if (!waveSelectionValid(G.player, store.discardCard, targetCards)) {
+    updateWavePrompt();
+    return;
+  }
+  const {card, handIdx, discardCard, discardIdx, selected} = store;
+  G.waveStore = null;
+  G.phase = 'main';
+  setConfirmMultiVisible(false);
+  clearTargetPrompt();
+  executePlayCard(G.player, handIdx,
+    {type: 'wave', discardCard, discardIdx, targets: selected});
 }
 
 function showAttackCancelBar(unitName) {
@@ -1186,6 +1267,64 @@ function getSearchEffect(card) {
 // 蘇生宣言（c120黄泉返り）：墓地ユニット選択＋配置枠選択が要るスペル
 function getReviveEffect(card) {
   return getCardEffects(card, 'play').find(e => e.kind === 'revive') || null;
+}
+// 破棄破壊宣言（c122崩壊の波動）：手札破棄＋コスト完全一致の複数対象選択が要るスペル
+function getWaveEffect(card) {
+  return getCardEffects(card, 'play').find(e => e.kind === 'discardDestroyExact') || null;
+}
+// 設定コスト（印字コスト）。手札でコスト変更を受けていても定義のコストで判定する。
+// トークンは設定コスト（キメラは盤面の可変コスト）を持つ。
+function printedCost(card) {
+  if (!card) return 0;
+  if (isTokenCard(card)) return card.cost || 0;
+  const def = ALL_CARDS.find(c => c.id === card.id)
+    || (typeof TOKEN_DEFS !== 'undefined' ? TOKEN_DEFS[card.id] : null);
+  return def ? def.cost : (card.cost || 0);
+}
+// 崩壊の波動の対象候補：両者の場のユニットと陣地（自分のトークン等で調節できる）
+function waveFieldCards() {
+  return [...G.player.field, ...G.enemy.field]
+    .filter(c => c.type === 'ユニット' || c.type === '陣地');
+}
+// 合計コストが total と完全一致する空でない部分集合をすべて返す（盤面は最大10枚）
+function waveExactSubsets(cards, total) {
+  const result = [];
+  if (!(total > 0)) return result;
+  const n = cards.length;
+  for (let mask = 1; mask < (1 << n); mask++) {
+    let sum = 0;
+    const subset = [];
+    for (let i = 0; i < n; i++) {
+      if (mask & (1 << i)) { sum += printedCost(cards[i]); subset.push(cards[i]); }
+    }
+    if (sum === total) result.push(subset);
+  }
+  return result;
+}
+// 捨て札候補：手札のうち、完全一致する組み合わせが盤面に存在するカード
+// （使用中の崩壊の波動自身は除く。別コピーは捨て札にできる。コインは0コストで不可）
+function waveDiscardCandidates(pl, waveCard) {
+  const field = waveFieldCards();
+  return pl.hand.filter(c => c !== waveCard && printedCost(c) > 0 &&
+    waveExactSubsets(field, printedCost(c)).length > 0);
+}
+function waveHasCombo(pl, waveCard) {
+  return waveDiscardCandidates(pl, waveCard).length > 0;
+}
+// 選択の検証：捨て札が手札にあり、対象が両盤面の実在カードで重複なく、
+// 合計コストが捨て札の設定コストと完全一致すること
+function waveSelectionValid(pl, discardCard, targetCards) {
+  if (!discardCard || !pl.hand.includes(discardCard)) return false;
+  if (!Array.isArray(targetCards) || targetCards.length === 0) return false;
+  const field = waveFieldCards();
+  const seen = new Set();
+  let sum = 0;
+  for (const c of targetCards) {
+    if (!c || seen.has(c) || !field.includes(c)) return false;
+    seen.add(c);
+    sum += printedCost(c);
+  }
+  return printedCost(discardCard) > 0 && sum === printedCost(discardCard);
 }
 function searchFilterMatch(card, filter) {
   if (!card || !filter) return false;
@@ -2010,6 +2149,37 @@ function applyDeclaredEffect(pl, source, effect, target) {
         logSuppressed = true;
         break;
       }
+      case 'discardDestroyExact': {
+        // c122崩壊の波動：手札を1枚捨て、捨てたカードの設定コストと
+        // 合計コストが完全一致する場のカード（両盤面・ユニットと陣地・
+        // 枚数無制限）を破壊する。選択は target（捨て札＋対象リスト）で渡る。
+        const discardCard = target && target.discardCard;
+        const targetCards = (target && target.targets)
+          ? target.targets.map(t => t && t.card).filter(Boolean) : [];
+        if (!waveSelectionValid(pl, discardCard, targetCards)) {
+          logSuppressed = true; break;
+        }
+        // まず捨て札を墓地へ
+        pl.hand.splice(pl.hand.indexOf(discardCard), 1);
+        sendToGraveyard(pl, discardCard);
+        addLog(`${actorLabel(pl)}：「${discardCard.name}」（コスト${printedCost(discardCard)}）を捨てた`, 'damage');
+        // 対象を順に破壊。障壁持ちはその1枚だけ無効化され障壁が剥がれる。
+        // 死亡時効果は破壊されたユニットについて通常どおり発動する。
+        targetCards.forEach(cardOnField => {
+          const ownerPl = G.player.field.includes(cardOnField) ? G.player
+            : G.enemy.field.includes(cardOnField) ? G.enemy : null;
+          if (!ownerPl) return; // 死亡時効果等で先に場を離れていたら何もしない
+          if (checkShield(cardOnField)) return;
+          onCardLeaveField(ownerPl, cardOnField.uid);
+          ownerPl.field = ownerPl.field.filter(c => c !== cardOnField);
+          sendToGraveyard(ownerPl, cardOnField);
+          addLog(`「${cardOnField.name}」を破壊`, 'damage');
+          triggerDeathrattle(cardOnField, ownerPl);
+        });
+        logSuppressed = true;
+        renderAll();
+        break;
+      }
       case 'revive': {
         // c120黄泉返り：自分の墓地のユニット1体を選んで場に出す。
         // 配置枠は target.slot（タップ／ドラッグの枠選択・オンラインGuestの枠）
@@ -2253,7 +2423,7 @@ function buildOnlineAction(type, target, extra) {
       const eIdx = G.enemy.field.indexOf(target.card);
       if (pIdx !== -1) { actionObj.targetSide = 'player'; actionObj.targetIdx = pIdx; }
       else if (eIdx !== -1) { actionObj.targetSide = 'enemy'; actionObj.targetIdx = eIdx; }
-    } else if (target.type === 'multi' && target.targets) {
+    } else if ((target.type === 'multi' || target.type === 'wave') && target.targets) {
       actionObj.targetType = 'multi';
       actionObj.targetIdxs = target.targets.map(t => {
         if (!t.card) return null;
@@ -2272,8 +2442,12 @@ function executePlayCard(pl, handIdx, target, slot) {
   const card = pl.hand[handIdx];
   // オンラインGuest送信分は、実行で盤面が変わる前に対象indexを確定しておく
   // （対象が死亡して場から消えると、実行後ではindexが取れなくなるため）
-  const onlineAction = buildOnlineAction('play-card', target,
-    Number.isInteger(slot) ? { handIdx, slot } : { handIdx });
+  const onlineExtra = Number.isInteger(slot) ? { handIdx, slot } : { handIdx };
+  // 崩壊の波動：捨て札の手札index（使用前の並び）を一緒に送る
+  if (target && target.type === 'wave' && Number.isInteger(target.discardIdx)) {
+    onlineExtra.waveDiscardIdx = target.discardIdx;
+  }
+  const onlineAction = buildOnlineAction('play-card', target, onlineExtra);
   pl.mana -= effectiveCost(card);
   pl.hand.splice(handIdx, 1);
 
@@ -2319,6 +2493,34 @@ function executePlayCard(pl, handIdx, target, slot) {
     // 相手スペル・陣地使用時リスナーを発火
     [...oppPl.oppSpellListeners].forEach(l => l.fn(pl));
   } else if (card.type === 'スペル') {
+    // 崩壊の波動：捨て札と対象の完全一致を先に検証し、不一致なら
+    // カウンター判定より前にキャンセル・返金する（捨て札も消費しない）
+    const waveEffect = getWaveEffect(card);
+    if (waveEffect) {
+      let discardCard = target && target.discardCard;
+      if (!discardCard && target && Number.isInteger(target.discardIdx)) {
+        // オンラインGuestの捨て札indexは使用前の手札の並び。
+        // 使用カードを抜いた分だけずらして引く
+        const adjIdx = target.discardIdx > handIdx ? target.discardIdx - 1 : target.discardIdx;
+        discardCard = pl.hand[adjIdx];
+        if (target) target.discardCard = discardCard;
+      }
+      const targetCards = (target && target.targets)
+        ? target.targets.map(t => t && t.card).filter(Boolean) : [];
+      if (!discardCard || discardCard === card ||
+          !waveSelectionValid(pl, discardCard, targetCards)) {
+        pl.mana += effectiveCost(card);
+        pl.hand.splice(handIdx, 0, card);
+        G.phase = 'main';
+        G.selectedCard = null;
+        G.targetingMode = null;
+        G.waveStore = null;
+        clearTargetPrompt();
+        addLog(`「${card.name}」：コストが一致する組み合わせを選んでください`, null);
+        renderAll();
+        return;
+      }
+    }
     if (applyCounterIfAny(pl, card)) return;
 
     // 対象必須カードで有効なtargetがない場合はキャンセル

@@ -120,6 +120,7 @@ const ALL_CARDS = [
   {id:'c119', cost:4, name:'クイックシルバー', type:'ユニット', atk:1, hp:2, keyword:'', trigger:'', effect:'このユニットが場にいる限り、あなたのユニットは睡眠にならない', aiRole:'', effects:[{trigger:'aura',kind:'sleepImmunity'}]},
   {id:'c120', cost:4, name:'黄泉返り', type:'スペル', atk:0, hp:0, keyword:'', trigger:'', effect:'自分の墓地のユニット1体を選んで場に出す。そのユニットは速攻を得る。相手ターン終了時にそのユニットを破壊する', aiRole:'', effects:[{trigger:'play',kind:'revive',ai:{easy:'reviveOrNull',normal:'reviveOrNull',hard:'reviveOrNull'}}]},
   {id:'c121', cost:3, name:'ティターニア', type:'ユニット', atk:0, hp:3, keyword:'速攻', trigger:'', effect:'あなたがコスト1のユニットを場に出すたび、+1/+1を得る', aiRole:'', effects:[{trigger:'allyEnter',kind:'growOnCost',cost:1,atk:1,hp:1,target:{side:'ally',zone:'unit',select:'self'},log:'ティターニア：「{entered}」に呼応して+1/+1（{atk}/{hp}）',logClass:'heal'}]},
+  {id:'c122', cost:1, name:'崩壊の波動', type:'スペル', atk:0, hp:0, keyword:'', trigger:'', effect:'手札を1枚捨てる。捨てたカードのコストと合計コストが一致する場のカードを破壊する', aiRole:'', effects:[{trigger:'play',kind:'discardDestroyExact',ai:{easy:'waveOrNull',normal:'waveOrNull',hard:'waveOrNull'}}]},
 ];
 
 // トークンコスト（将来バウンスで手札に戻したときの出し直しコスト）。
