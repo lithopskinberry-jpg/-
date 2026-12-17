@@ -326,7 +326,13 @@ function getDeclaredAITarget(card, ai, player, difficulty) {
     case 'killableOrHighestAtkEnemyOrNull': {
       const killable = enemyUnits.filter(c => c.currentHp <= cappedUnitDamage(c, effect.amount))
         .sort((a, b) => b.currentAtk - a.currentAtk)[0];
-      const t = killable || byHighestAtk;
+      // 実ダメージ0になる相手（オルトロスの2以下無効・装甲等）には
+      // 小さい除去を無駄撃ちしない。障壁剥離だけは意味があるので許す
+      const effective = [...enemyUnits]
+        .filter(c => cappedUnitDamage(c, effect.amount) > 0 ||
+          (c.keyword?.includes('障壁') && !c.shieldBroken))
+        .sort((a, b) => b.currentAtk - a.currentAtk)[0];
+      const t = killable || effective;
       return t ? {type: 'unit', card: t} : null;
     }
     case 'enemyUnitsOrNull':
@@ -762,6 +768,29 @@ function aiCardValue(card, ai, player) {
     else if (ai.hp >= 15) val += 3;
     else if (ai.hp <= 8) val -= 4;
   }
+  if (battlecryKind === 'randomPings') {
+    // ヒュドラ：登場時1点×9回の期待値。盤面が空なら全部本体へ行くので
+    // フィニッシャー価値が高く、相手HPが低いほど優先する。
+    // 1点が通らない敵（オルトロス・装甲・障壁）が多いほど割り引く
+    const pingEffect = getCardEffects(card, 'battlecry')[0] || {};
+    const pingCount = pingEffect.count || 9;
+    const enemyUnitsForPing = player.field.filter(c => c.type === 'ユニット');
+    const immuneUnits = enemyUnitsForPing.filter(u =>
+      cappedUnitDamage(u, pingEffect.amount || 1) === 0 &&
+      !(u.keyword?.includes('障壁') && !u.shieldBroken)).length;
+    val += 3;
+    if (enemyUnitsForPing.length === 0) val += 3;
+    if (player.hp <= pingCount) val += 4;
+    else if (player.hp <= 15) val += 1.5;
+    val -= immuneUnits * 0.8;
+    if (playerDamageReduction(player) > 0) val -= 1;
+  }
+  if (getCardEffects(card, 'aura').some(e => e.kind === 'damageImmuneBelow')) {
+    // オルトロス：小さい攻撃が多い相手ほど壁として価値が高い
+    const smallAttackers = player.field.filter(c => c.type === 'ユニット' &&
+      Math.max(0, c.currentAtk + getAuraBonus(player).atk) <= 2).length;
+    val += 1 + Math.min(smallAttackers, 3) * 0.7;
+  }
   if (battlecryKind === 'bounce') {
     // カリュブディス：戻せる脅威がいれば価値上昇、いなければ5/5本体として控えめに
     const threat = player.field.filter(c => c.type === 'ユニット' &&
@@ -1139,6 +1168,11 @@ function aiUnitValue(unit, ownerPl) {
   if (kw.includes('隠密')) val += 0.8;
   if (kw.includes('貫通')) val += 0.8;
   val += unitArmor(unit) * 1.2; // 装甲は被ダメージ軽減分だけ価値がある
+  // 2以下無効（オルトロス）／ダメージ上限（ケルベロス）は壁として硬い
+  if (unit.effect !== '【無効化済み】' &&
+      getCardEffects(unit, 'aura').some(e => e.kind === 'damageImmuneBelow')) val += 1.8;
+  if (unit.effect !== '【無効化済み】' &&
+      getCardEffects(unit, 'aura').some(e => e.kind === 'damageCap')) val += 1.5;
   // 睡眠無効オーラ源は味方全員の即攻撃を支えるので除去優先度が高い
   if (unit.effect !== '【無効化済み】' &&
       getCardEffects(unit, 'aura').some(e => e.kind === 'sleepImmunity')) val += 2.5;
@@ -1393,7 +1427,11 @@ function getAIHardSpellTarget(card, ai, player) {
       .filter(u => u.currentHp + getAuraBonus(player).hp <= cappedUnitDamage(u, effect.amount || 0))
       .sort((a, b) => aiUnitValue(b, player) - aiUnitValue(a, player))[0];
     if (killable) return {type: 'unit', card: killable};
-    const best = [...enemyUnits].sort((a, b) => aiUnitValue(b, player) - aiUnitValue(a, player))[0];
+    // 実ダメージ0の相手（オルトロス等）には撃たない。障壁剥離は除く
+    const best = [...enemyUnits]
+      .filter(u => cappedUnitDamage(u, effect.amount || 0) > 0 ||
+        (u.keyword?.includes('障壁') && !u.shieldBroken))
+      .sort((a, b) => aiUnitValue(b, player) - aiUnitValue(a, player))[0];
     if (!best) return null;
     // 倒し切れず、相手の価値も低いなら温存（守護を削る場合と安いスペルは使う）
     const bestIsGuard = (best.keyword || '').includes('守護');
@@ -1635,6 +1673,7 @@ function aiReviveScore(card, ai, player) {
   if (card.trigger && card.trigger.includes('死亡時')) v += 3.0;
   if (getCardEffects(card, 'aura').some(e => e.kind === 'sleepImmunity')) v += 2.5;
   if (getCardEffects(card, 'aura').some(e => e.kind === 'damageCap')) v += 1.5;
+  if (getCardEffects(card, 'aura').some(e => e.kind === 'damageImmuneBelow')) v += 1.8;
   // 相手HPに届く打点ならフィニッシャーとして加点
   if (player && card.atk >= player.hp) v += 4;
   return v;

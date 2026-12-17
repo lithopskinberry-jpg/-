@@ -913,16 +913,29 @@ function unitDamageCap(unit) {
     .map(e => e.amount);
   return caps.length ? Math.min(...caps) : Infinity;
 }
+// ユニットが無効化するダメージの上限（オルトロス等：この値以下の
+// ダメージを受けない。無効化済みは0。判定は入ってくるダメージ量で行う）
+// 複数ある場合は最も大きい値を採用する。
+function unitDamageImmuneBelow(unit) {
+  if (!unit || unit.effect === '【無効化済み】') return 0;
+  const amounts = getCardEffects(unit, 'aura')
+    .filter(e => e.kind === 'damageImmuneBelow')
+    .map(e => e.amount || 0);
+  return amounts.length ? Math.max(...amounts) : 0;
+}
 // 付与された装甲の値（無効化済みは0。装甲は場にいる間だけ有効な付与効果）
 function unitArmor(unit) {
   if (!unit || unit.effect === '【無効化済み】') return 0;
   return Math.max(0, unit.armor || 0);
 }
-// 実ダメージ：元カードの上限（ケルベロス等）→ 付与された装甲で軽減、の順。
-// 障壁の無効化は各経路でこの前に判定する。0未満にはならない。
+// 実ダメージ：障壁（各経路で先に判定）→ 元カードの効果
+// （オルトロスの2以下無効／ケルベロスの上限）→ 付与された装甲で軽減、の順。
+// 無効判定は入ってくるダメージ量で行うので、3点ダメージに装甲:1が
+// 付いていても無効にはならず2点受ける。0未満にはならない。
 // 戦闘・反撃・スペル・全体・シジル・連続ダメージ・貫通超過・AI評価・
 // ドラッグプレビューはすべてこの共通経路を通る。
 function cappedUnitDamage(unit, amount) {
+  if (amount <= unitDamageImmuneBelow(unit)) return 0;
   return Math.max(0, Math.min(amount, unitDamageCap(unit)) - unitArmor(unit));
 }
 
@@ -1850,6 +1863,32 @@ function applyDeclaredEffect(pl, source, effect, target) {
         }
         break;
       }
+      case 'randomPings': {
+        // ヒュドラ：相手プレイヤーと敵ユニットからランダムに選び
+        // 1ダメージを count 回繰り返す。1回ごとにその時点の場から
+        // 選び直す（途中で倒れたユニットは候補から外れ、死亡時効果で
+        // 出たトークンも候補に入る）。障壁は1回分を吸収し、装甲・
+        // 上限・2以下無効・マナシールドは通常どおり働く。
+        // 演出は連続ダメージ（蒼波等）に倣い、1回ごとにログと
+        // ダメージフラッシュ（dealDamageToUnit 内）で順に見せる。
+        if (effect.logStart) addLog(effect.logStart, effect.logClass || 'damage');
+        let pings = effect.count || 1;
+        while (pings > 0 && !G.gameOver) {
+          const pingTargets = [null, ...opp.field.filter(c => c.type === 'ユニット')];
+          const picked = pingTargets[Math.floor(Math.random() * pingTargets.length)];
+          pings--;
+          if (picked === null) {
+            addLog(`ヒュドラの頭：相手プレイヤーへ（残${pings}回）`, effect.logClass || 'damage');
+            dealDamage(opp, effect.amount || 1);
+          } else {
+            addLog(`ヒュドラの頭：「${picked.name}」へ（残${pings}回）`, effect.logClass || 'damage');
+            dealDamageToUnit(picked, effect.amount || 1);
+          }
+          cleanDeadUnits();
+          checkHp(opp);
+        }
+        break;
+      }
       case 'damageThenDestroy': {
         // c80アヌビスの天秤：1点ダメージ（障壁を剥がす）→障壁の有無に関わらず破壊
         if (tgt && tgt.type === 'unit') {
@@ -2742,8 +2781,12 @@ function dealDamageToUnit(unit, amount) {
   unit.currentHp -= capped;
   const displayRemain = Math.max(0, unit.currentHp + hpBonus);
   const reductions = [];
-  if (afterCap < amount) reductions.push(`上限で${amount - afterCap}点軽減`);
-  if (capped < afterCap) reductions.push(`装甲で${afterCap - capped}点軽減`);
+  const immuneBelow = unitDamageImmuneBelow(unit);
+  if (amount <= immuneBelow) reductions.push(`${immuneBelow}以下無効`);
+  else {
+    if (afterCap < amount) reductions.push(`上限で${amount - afterCap}点軽減`);
+    if (capped < afterCap) reductions.push(`装甲で${afterCap - capped}点軽減`);
+  }
   if (reductions.length > 0) {
     addLog(`「${unit.name}」に${capped}点ダメージ（${reductions.join('・')}） (残HP: ${displayRemain})`, 'damage');
   } else {
