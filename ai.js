@@ -776,6 +776,37 @@ function aiCardValue(card, ai, player) {
     const damagedAllies = ai.field.filter(c => c.type === 'ユニット' && c.currentHp < c.hp).length;
     if (damagedAllies > 0) val += 1.5;
   }
+  // 育つユニット（ティターニア）：手札の育成材料（コスト1ユニット・
+  // コスト1トークン召喚・墓地コスト1への黄泉返り）と召喚シジルで評価する。
+  // 先に出してから材料を出すと育つので、材料があるほど先出し優先。
+  const growEffect = getCardEffects(card, 'allyEnter').find(e => e.kind === 'growOnCost');
+  const growCost = growEffect ? (growEffect.cost ?? 1) : 1;
+  const enablerCount = (c) => {
+    if (c === card) return 0;
+    let n = 0;
+    if (c.type === 'ユニット' && c.cost === growCost) n += 1;
+    getCardEffects(c).forEach(e => {
+      if (e.kind === 'summon' && e.token && (e.token.cost ?? 0) === growCost) n += (e.count || 1);
+      if (e.kind === 'revive' && typeof graveyardUnits === 'function' &&
+          graveyardUnits(ai).some(u => u.cost === growCost)) n += 1;
+    });
+    return n;
+  };
+  if (growEffect) {
+    let enablers = ai.hand.reduce((s, c) => s + enablerCount(c), 0);
+    const sigilCost = Math.max(0, 2 - (ai.sigilDiscount || 0));
+    const hasSummonSigil = (ai.sigil && ai.sigil.id === 'mid') ||
+      (ai.extraSigils || []).includes('mid');
+    if (hasSummonSigil && ai.sigilUseCount < ai.sigilMaxUse &&
+        ai.mana - effectiveCost(card) >= sigilCost && ai.field.length < 4) enablers += 1;
+    val += enablers > 0 ? Math.min(4, 1 + enablers) : -1;
+  } else {
+    // 場に育つユニットがいるなら、育成材料を優先して出す
+    const growers = ai.field.filter(c => c.type === 'ユニット' &&
+      c.effect !== '【無効化済み】' &&
+      getCardEffects(c, 'allyEnter').some(e => e.kind === 'growOnCost')).length;
+    if (growers > 0) val += enablerCount(card) * 2 * growers;
+  }
 
   return val;
 }
@@ -1041,6 +1072,9 @@ function aiUnitValue(unit, ownerPl) {
   // 睡眠無効オーラ源は味方全員の即攻撃を支えるので除去優先度が高い
   if (unit.effect !== '【無効化済み】' &&
       getCardEffects(unit, 'aura').some(e => e.kind === 'sleepImmunity')) val += 2.5;
+  // 育つユニット（ティターニア）は放置すると育つので除去優先度が高い
+  if (unit.effect !== '【無効化済み】' &&
+      getCardEffects(unit, 'allyEnter').some(e => e.kind === 'growOnCost')) val += 2.0;
   // 死亡時にカードを手札に加えるユニットは倒しても得をしにくい
   if (unit.effect !== '【無効化済み】' &&
       getCardEffects(unit, 'deathrattle').some(e => e.kind === 'addCardToHand')) val += 1.5;
@@ -1396,8 +1430,13 @@ function aiChooseSigilUse(ai, player, difficulty) {
   // 叡智：手札が薄いほど優先（常に使える保険）
   if (ai.deck.length > 0) add('draw', ai.hand.length <= 2 ? 5 : ai.hand.length <= 4 ? 3.5 : 2, null);
 
-  // 召喚：盤面が不利・空いているとき
-  if (ai.field.length < 5) add('mid', allyUnits.length < enemyUnits.length ? 4.5 : 3, null);
+  // 召喚：盤面が不利・空いているとき。育つユニット（ティターニア）が
+  // いればフェアリーで育つ分だけ優先する
+  if (ai.field.length < 5) {
+    const growers = allyUnits.filter(c => c.effect !== '【無効化済み】' &&
+      getCardEffects(c, 'allyEnter').some(e => e.kind === 'growOnCost')).length;
+    add('mid', (allyUnits.length < enemyUnits.length ? 4.5 : 3) + growers * 2, null);
+  }
 
   // 治癒：本体が削れている／価値の高い味方が傷んでいるとき
   const damaged = allyUnits.filter(c => c.currentHp < c.hp)

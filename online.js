@@ -163,6 +163,7 @@ function hostStartGame(setup) {
       oppEotListeners: [],
       oppSotListeners: [],
       oppSummonListeners: [],
+      allyEnterListeners: [],
       spellListeners: [],
       oppSpellListeners: [],
       healListeners: [],

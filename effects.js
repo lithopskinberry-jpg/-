@@ -10,6 +10,7 @@ const LISTENER_TRIGGERS = {
   eot: 'eotListeners',             // 自ターン終了時
   oppEot: 'oppEotListeners',       // 相手ターン終了時
   oppSummon: 'oppSummonListeners', // 相手召喚時（引数: 召喚されたユニット）
+  allyEnter: 'allyEnterListeners', // 味方場入り時（引数: 場に出たユニット）
   spell: 'spellListeners',         // 自スペル使用時
   oppSpell: 'oppSpellListeners',   // 相手スペル・陣地使用時（引数: 使用者）
   heal: 'healListeners',           // 自プレイヤー回復時
@@ -41,6 +42,7 @@ function onCardEnterField(pl, bc) {
   getCardEffects(bc).forEach(effect => {
     const listName = LISTENER_TRIGGERS[effect.trigger];
     if (!listName) return;
+    if (!Array.isArray(pl[listName])) pl[listName] = []; // 旧形式のプレイヤーオブジェクト対策
     pl[listName].push({ uid, fn: (arg) => {
       const self = pl.field.find(c => c.uid === uid);
       if (!self || self.effect === '【無効化済み】') return;
@@ -48,9 +50,14 @@ function onCardEnterField(pl, bc) {
       if ((effect.trigger === 'attack' || effect.trigger === 'unitDamaged') &&
           (!arg || arg.uid !== uid)) return;
       if ((effect.trigger === 'damaged' || effect.trigger === 'unitDamaged') && G.gameOver) return;
+      // 味方場入り時（ティターニア等）：自分以外の味方ユニットが場に出たときだけ。
+      // コスト判定は設定コスト（arg.cost）で、実効コストの低下は数えない
+      if (effect.trigger === 'allyEnter' &&
+          (!arg || arg.type !== 'ユニット' || arg.uid === uid ||
+           (effect.cost !== undefined && arg.cost !== effect.cost))) return;
       // リスナー引数を宣言エンジンの対象形式に変換
       let target = null;
-      if (effect.trigger === 'oppSummon') target = { card: arg };
+      if (effect.trigger === 'oppSummon' || effect.trigger === 'allyEnter') target = { card: arg };
       else if (effect.trigger === 'oppSpell') target = { pl: arg };
       applyDeclaredEffect(pl, self, effect, target);
     }});
@@ -71,6 +78,15 @@ function onCardEnterField(pl, bc) {
       return true; // 敗北回避を呼び元に通知
     }});
   });
+}
+
+// 味方ユニットが場に出たときの共通通知（ティターニア等の allyEnter）。
+// 通常召喚・トークン召喚・召喚シジル・黄泉返り・奪取・キメラ化の各経路から呼ぶ。
+// オンライン復元（deserializeState の onCardEnterField 再登録）では呼ばないので、
+// スナップショット往復で再成長することはない。
+function triggerAllyEnter(pl, entered) {
+  if (!pl || !entered || entered.type !== 'ユニット') return;
+  [...(pl.allyEnterListeners || [])].forEach(l => l.fn(entered));
 }
 
 // シジルコスト割引の宣言値（c100天魔の魔女 kind:'sigilAdd' の discount）。
@@ -116,7 +132,8 @@ function onCardLeaveField(pl, uid) {
   pl.eotListeners           = pl.eotListeners.filter(l => l.uid !== uid);
   pl.oppEotListeners        = pl.oppEotListeners.filter(l => l.uid !== uid);
   pl.oppSotListeners        = pl.oppSotListeners.filter(l => l.uid !== uid);
-  pl.oppSummonListeners     = pl.oppSummonListeners.filter(l => l.uid !== uid);
+  pl.oppSummonListeners     = (pl.oppSummonListeners || []).filter(l => l.uid !== uid);
+  pl.allyEnterListeners     = (pl.allyEnterListeners || []).filter(l => l.uid !== uid);
   pl.spellListeners         = pl.spellListeners.filter(l => l.uid !== uid);
   pl.oppSpellListeners      = pl.oppSpellListeners.filter(l => l.uid !== uid);
   pl.healListeners          = pl.healListeners.filter(l => l.uid !== uid);

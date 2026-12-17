@@ -119,6 +119,7 @@ const ALL_CARDS = [
   {id:'c118', cost:5, name:'ポルターガイスト', type:'ユニット', atk:2, hp:2, keyword:'', trigger:'死亡時', effect:'このユニットが場にいる限り、あなたのユニットは睡眠にならない。死亡時、クイックシルバー1枚を手札に加える', aiRole:'', effects:[{trigger:'aura',kind:'sleepImmunity'},{trigger:'deathrattle',kind:'addCardToHand',cardId:'c119',log:'ポルターガイスト死亡時：「クイックシルバー」を手札に加えた',logClass:'important'}]},
   {id:'c119', cost:4, name:'クイックシルバー', type:'ユニット', atk:1, hp:2, keyword:'', trigger:'', effect:'このユニットが場にいる限り、あなたのユニットは睡眠にならない', aiRole:'', effects:[{trigger:'aura',kind:'sleepImmunity'}]},
   {id:'c120', cost:4, name:'黄泉返り', type:'スペル', atk:0, hp:0, keyword:'', trigger:'', effect:'自分の墓地のユニット1体を選んで場に出す。そのユニットは速攻を得る。相手ターン終了時にそのユニットを破壊する', aiRole:'', effects:[{trigger:'play',kind:'revive',ai:{easy:'reviveOrNull',normal:'reviveOrNull',hard:'reviveOrNull'}}]},
+  {id:'c121', cost:3, name:'ティターニア', type:'ユニット', atk:0, hp:3, keyword:'速攻', trigger:'', effect:'あなたがコスト1のユニットを場に出すたび、+1/+1を得る', aiRole:'', effects:[{trigger:'allyEnter',kind:'growOnCost',cost:1,atk:1,hp:1,target:{side:'ally',zone:'unit',select:'self'},log:'ティターニア：「{entered}」に呼応して+1/+1（{atk}/{hp}）',logClass:'heal'}]},
 ];
 
 // トークンコスト（将来バウンスで手札に戻したときの出し直しコスト）。

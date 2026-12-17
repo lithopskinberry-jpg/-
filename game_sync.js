@@ -123,6 +123,7 @@ function deserializeState(snap) {
       oppEotListeners: [],
       oppSotListeners: [],
       oppSummonListeners: [],
+      allyEnterListeners: [],
       spellListeners: [],
       oppSpellListeners: [],
       healListeners: [],

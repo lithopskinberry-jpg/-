@@ -480,6 +480,7 @@ function startGame() {
       oppEotListeners: [], // 相手ターン終了時トリガー [{uid, fn}]
       oppSotListeners: [], // 相手ターン開始時トリガー [{uid, fn}]
       oppSummonListeners: [], // 相手召喚時トリガー [{uid, fn}]
+      allyEnterListeners: [], // 味方場入り時トリガー [{uid, fn}]
       spellListeners: [],     // 自スペル・陣地使用時トリガー [{uid, fn}]
       oppSpellListeners: [],  // 相手スペル・陣地使用時トリガー [{uid, fn}]
       healListeners: [],      // 回復時トリガー [{uid, fn}]
@@ -506,6 +507,7 @@ function startGame() {
       oppEotListeners: [],
       oppSotListeners: [],
       oppSummonListeners: [],
+      allyEnterListeners: [],
       spellListeners: [],
       oppSpellListeners: [],
       healListeners: [],
@@ -751,6 +753,7 @@ function reviveUnitFromGraveyard(pl, entry, slot) {
   pl.field.push(bc);
   addLog(`${actorLabel(pl)}：墓地から「${bc.name}」を場に出した（速攻）`, 'important');
   onCardEnterField(pl, bc); // オーラ・在場リスナーは通常どおり働く
+  triggerAllyEnter(pl, bc); // 味方場入り（ティターニア等）
   return bc;
 }
 // 黄泉返りの帰還：持ち主にとっての相手ターン終了時に破壊する。
@@ -1474,6 +1477,17 @@ function applyDeclaredEffect(pl, source, effect, target) {
           if (effect.anim) animBuff(tgt.card);
         }
         break;
+      case 'growOnCost':
+        // 育つユニット（c121ティターニア）：味方場入り時に自身へ永続バフ。
+        // 発火条件（設定コスト等）は allyEnter リスナー側で判定済み。
+        if (source && source.type === 'ユニット' && pl.field.includes(source) &&
+            source.effect !== '【無効化済み】') {
+          source.currentAtk += effect.atk || 0;
+          source.currentHp += effect.hp || 0;
+          source.hp += effect.hp || 0; // バフは最大HPも増やす（既存慣行）
+          if (typeof animBuff === 'function') animBuff(source);
+        }
+        break;
       case 'debuff':
         if (tgt && tgt.type === 'unit') applyDebuffToUnit(tgt.card, effect.atk || 0, effect.hp || 0);
         break;
@@ -1743,6 +1757,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
             if (targetUnit._reviveOwner) chimera._reviveOwner = targetUnit._reviveOwner;
             targetOwner.field.push(chimera);
             wakeAlliesUnderSleepImmunity(targetOwner); // 睡眠無効オーラ下なら召喚酔いなし
+            triggerAllyEnter(targetOwner, chimera); // 味方場入り（キメラのコストが1ならティターニアが育つ）
             addLog(`${actorLabel(targetOwner)}の場に${x}/${x}キメラ召喚`, 'important');
           }
           renderAll();
@@ -1777,6 +1792,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
           stealTarget.uid = Math.random(); // UIDを更新
           pl.field.push(stealTarget);
           onCardEnterField(pl, stealTarget);
+          triggerAllyEnter(pl, stealTarget); // 奪取先の場に出たものとして数える
           addLog(`「${stealTarget.name}」を奪取！自分の場に移した${stealTarget.sleeping ? '（睡眠）' : ''}`, 'important');
           renderAll();
         }
@@ -2063,6 +2079,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
       .replace('{aiPrefix}', pl === G.player ? '' : 'AI：')
       .replace('{caster}', target && target.pl ? actorLabel(target.pl) : '')
       .replace('{spawned}', spawnedCount)
+      .replace('{entered}', target && target.card ? target.card.name : '')
       .replace('{amount}', logAmount !== null ? logAmount : '')
       .replace('{beforeAtk}', swapBefore ? swapBefore.atk : '')
       .replace('{beforeHp}', swapBefore ? swapBefore.hp : '')
@@ -2278,6 +2295,7 @@ function executePlayCard(pl, handIdx, target, slot) {
     pl.field.push(bc);
     addLog(`${actorLabel(pl)}が「${card.name}」を召喚`, 'important');
     onCardEnterField(pl, bc);
+    triggerAllyEnter(pl, bc); // 味方場入り（ティターニア等。登場時効果より先）
 
     // Trigger 登場時
     if (card.trigger === '登場時') {
@@ -2447,6 +2465,7 @@ function spawnToken(pl, tpl, preferredSlot) {
   assignFieldSlot(pl, bc, preferredSlot);
   pl.field.push(bc);
   onCardEnterField(pl, bc);
+  triggerAllyEnter(pl, bc); // 味方場入り（トークン・召喚シジルのフェアリー含む）
 }
 
 function applyHeal(pl, amount, source) {
