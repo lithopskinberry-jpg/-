@@ -31,7 +31,7 @@ const CARD_IMAGES = Array.from({length: 120}, (_, i) => `./card/c${i + 1}.jpg`);
 const TOKEN_IMAGES = [
   'tok_c7', 'tok_c9', 'tok_c16', 'tok_c43',
   'tok_c46_1', 'tok_c46_2', 'tok_c46_3',
-  'tok_c51', 'tok_c78', 'tok_c94', 'tok_c102', 'tok_mid',
+  'tok_c51', 'tok_c78', 'tok_c94', 'tok_c102', 'tok_mid', 'tok_coin',
 ].map(id => `./card/${id}.jpg`);
 const EXTRA_IMAGES = ['./title.jpg'];
 
