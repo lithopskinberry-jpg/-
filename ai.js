@@ -791,6 +791,14 @@ function aiCardValue(card, ai, player) {
       Math.max(0, c.currentAtk + getAuraBonus(player).atk) <= 2).length;
     val += 1 + Math.min(smallAttackers, 3) * 0.7;
   }
+  const innateArmor = getCardEffects(card, 'aura')
+    .filter(e => e.kind === 'armor')
+    .reduce((s, e) => s + (e.amount || 0), 0);
+  if (innateArmor > 0) {
+    // デュラハン等：元からの装甲は被ダメージ軽減分だけ場持ちがよい
+    // （場のユニット価値 aiUnitValue の装甲評価と同じ係数）
+    val += innateArmor * 1.2;
+  }
   if (battlecryKind === 'bounce') {
     // カリュブディス：戻せる脅威がいれば価値上昇、いなければ5/5本体として控えめに
     const threat = player.field.filter(c => c.type === 'ユニット' &&
@@ -1674,6 +1682,10 @@ function aiReviveScore(card, ai, player) {
   if (getCardEffects(card, 'aura').some(e => e.kind === 'sleepImmunity')) v += 2.5;
   if (getCardEffects(card, 'aura').some(e => e.kind === 'damageCap')) v += 1.5;
   if (getCardEffects(card, 'aura').some(e => e.kind === 'damageImmuneBelow')) v += 1.8;
+  // 元からの装甲（デュラハン等）は蘇生しても場持ちがよい
+  v += getCardEffects(card, 'aura')
+    .filter(e => e.kind === 'armor')
+    .reduce((s, e) => s + (e.amount || 0), 0) * 1.2;
   // 相手HPに届く打点ならフィニッシャーとして加点
   if (player && card.atk >= player.hp) v += 4;
   return v;

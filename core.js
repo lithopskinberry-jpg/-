@@ -439,6 +439,7 @@ function createBoardCard(card) {
     tempBuffs: [],
     shieldBroken: false, // for 障壁
     armor: 0, // 付与された装甲（場を離れると消える。手札の状態は持ち越さない）
+    keywordNullified: false, // キーワード無効化済み（元からの装甲も消える。再登場でリセット）
   };
 }
 
@@ -924,13 +925,21 @@ function unitDamageImmuneBelow(unit) {
     .map(e => e.amount || 0);
   return amounts.length ? Math.max(...amounts) : 0;
 }
-// 付与された装甲の値（無効化済みは0。装甲は場にいる間だけ有効な付与効果）
+// 装甲の合計値：元から持つ装甲（デュラハン等のオーラ宣言 kind:'armor'）
+// ＋付与された装甲（レプラホーン等、unit.armor）。表示・軽減・AI評価は
+// すべてこの合計で判定する。完全無効化済みは0。キーワードのみ無効化でも
+// 元からの装甲は消える（2026-12-17決定。ケルベロスの上限・オルトロスの
+// 2以下無効は従来どおり残る）。無効化後に新たに付与された装甲は有効。
+// 付与装甲は場を離れると消え、元からの装甲は再登場時に戻る。
 function unitArmor(unit) {
   if (!unit || unit.effect === '【無効化済み】') return 0;
-  return Math.max(0, unit.armor || 0);
+  const innate = unit.keywordNullified ? 0 : getCardEffects(unit, 'aura')
+    .filter(e => e.kind === 'armor')
+    .reduce((s, e) => s + (e.amount || 0), 0);
+  return Math.max(0, innate + (unit.armor || 0));
 }
 // 実ダメージ：障壁（各経路で先に判定）→ 元カードの効果
-// （オルトロスの2以下無効／ケルベロスの上限）→ 付与された装甲で軽減、の順。
+// （オルトロスの2以下無効／ケルベロスの上限）→ 装甲（元＋付与の合計）で軽減、の順。
 // 無効判定は入ってくるダメージ量で行うので、3点ダメージに装甲:1が
 // 付いていても無効にはならず2点受ける。0未満にはならない。
 // 戦闘・反撃・スペル・全体・シジル・連続ダメージ・貫通超過・AI評価・
@@ -1626,7 +1635,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
         // 重ねがけで累積し、場を離れる／無効化されると消える。
         if (tgt && tgt.type === 'unit') {
           tgt.card.armor = (tgt.card.armor || 0) + (effect.amount || 0);
-          logAmount = tgt.card.armor;
+          logAmount = unitArmor(tgt.card); // ログは元＋付与の合計で表示
           if (effect.anim) animBuff(tgt.card);
         }
         break;
@@ -2055,7 +2064,8 @@ function applyDeclaredEffect(pl, source, effect, target) {
         if (tgt && tgt.type === 'unit') {
           if (checkShield(tgt.card)) { logSuppressed = true; break; }
           if (effect.full) applyNullify(tgt.card);
-          else { tgt.card.keyword = ''; tgt.card.armor = 0; }
+          // キーワードのみ無効化：付与装甲に加え、元からの装甲も消える
+          else { tgt.card.keyword = ''; tgt.card.armor = 0; tgt.card.keywordNullified = true; }
         }
         break;
       }

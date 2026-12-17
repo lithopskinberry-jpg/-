@@ -123,6 +123,7 @@ const ALL_CARDS = [
   {id:'c122', cost:1, name:'崩壊の波動', type:'スペル', atk:0, hp:0, keyword:'', trigger:'', effect:'手札を1枚捨てる。捨てたカードのコストと合計コストが一致する場のカードを破壊する', aiRole:'', effects:[{trigger:'play',kind:'discardDestroyExact',ai:{easy:'waveOrNull',normal:'waveOrNull',hard:'waveOrNull'}}]},
   {id:'c123', cost:5, name:'オルトロス', type:'ユニット', atk:2, hp:5, keyword:'守護', trigger:'', effect:'このユニットは2以下のダメージを受けない', aiRole:'', effects:[{trigger:'aura',kind:'damageImmuneBelow',amount:2}]},
   {id:'c124', cost:9, name:'ヒュドラ', type:'ユニット', atk:3, hp:6, keyword:'', trigger:'登場時', effect:'登場時、相手プレイヤーと敵ユニットからランダムに選び、1ダメージを与える。これを9回繰り返す', aiRole:'', effects:[{trigger:'battlecry',kind:'randomPings',amount:1,count:9,logStart:'ヒュドラ登場時：9つの頭が襲いかかる',logClass:'damage'}]},
+  {id:'c125', cost:5, name:'デュラハン', type:'ユニット', atk:4, hp:3, keyword:'', trigger:'', effect:'装甲:2', aiRole:'', effects:[{trigger:'aura',kind:'armor',amount:2}]},
 ];
 
 // トークンコスト（将来バウンスで手札に戻したときの出し直しコスト）。
