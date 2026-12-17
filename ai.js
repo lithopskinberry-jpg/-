@@ -419,6 +419,17 @@ function getDeclaredAITarget(card, ai, player, difficulty) {
         (best.trigger && best.trigger.includes('死亡時'));
       return worthwhile ? {type: 'unit', card: best} : null;
     }
+    case 'reviveOrNull': {
+      // c120黄泉返り：墓地にユニットがいて場に空きがあるときだけ使う。
+      // 弱いユニットしかいなければ温存する（やさしいは素直に使う）
+      const candidates = graveyardUnits(ai);
+      if (candidates.length === 0 || ai.field.length >= 5) return null;
+      if (difficulty !== 'easy') {
+        const best = aiChooseReviveCard(ai, player, candidates);
+        if (!best || aiReviveScore(best, ai, player) < 4.5) return null;
+      }
+      return {type: 'face'};
+    }
     case 'searchOrNull': {
       // c103/c104サーチ：候補がなければ使わない。タイミングは難易度で調整
       const candidates = searchCandidates(ai, effect);
@@ -709,6 +720,15 @@ function aiCardValue(card, ai, player) {
     // コイン：使うべきタイミングなら最優先（先に切って大きいカードを出す）、
     // そうでなければ温存する
     val += aiShouldUseCoin(ai) ? 10 : -10;
+  }
+  if (playKind === 'revive') {
+    // 黄泉返り：墓地の最良ユニットの価値で評価。候補なし・場満員なら封印
+    const candidates = (typeof graveyardUnits === 'function') ? graveyardUnits(ai) : [];
+    if (candidates.length === 0 || ai.field.length >= 5) val -= 10;
+    else {
+      const best = aiChooseReviveCard(ai, player, candidates);
+      val += best ? Math.min(6, aiReviveScore(best, ai, player) * 0.6) : -10;
+    }
   }
   if (playKind === 'search') {
     const eff = getSearchEffect(card);
@@ -1490,4 +1510,32 @@ function aiChooseSearchCard(ai, player, candidates, effect) {
     return v;
   };
   return [...candidates].sort((a, b) => score(b) - score(a))[0];
+}
+
+// 黄泉返りで蘇生するユニットの評価（登場時効果は発動しないので数えない。
+// 速攻で殴れる打点・相手ターンの壁・死亡時効果・オーラを評価する）
+function aiReviveScore(card, ai, player) {
+  let v = Math.max(0, card.atk) * 1.2 + Math.max(0, card.hp) + card.cost * 0.3;
+  const kw = card.keyword || '';
+  if (kw.includes('守護')) v += 1.5;
+  if (kw.includes('障壁')) v += 1.2;
+  if (kw.includes('貫通')) v += 0.8;
+  if (kw.includes('必殺')) v += 2.0;
+  if (kw.includes('ドレイン')) v += 1.0;
+  if (kw.includes('先制')) v += 0.8;
+  if (card.trigger && card.trigger.includes('死亡時')) v += 3.0;
+  if (getCardEffects(card, 'aura').some(e => e.kind === 'sleepImmunity')) v += 2.5;
+  if (getCardEffects(card, 'aura').some(e => e.kind === 'damageCap')) v += 1.5;
+  // 相手HPに届く打点ならフィニッシャーとして加点
+  if (player && card.atk >= player.hp) v += 4;
+  return v;
+}
+function aiChooseReviveCard(ai, player, candidates) {
+  if (!candidates || candidates.length === 0) return null;
+  const difficulty = G.aiDifficulty || 'normal';
+  if (difficulty === 'easy') {
+    return [...candidates].sort((a, b) => b.atk - a.atk || b.hp - a.hp)[0];
+  }
+  return [...candidates].sort((a, b) =>
+    aiReviveScore(b, ai, player) - aiReviveScore(a, ai, player))[0];
 }

@@ -118,6 +118,7 @@ const ALL_CARDS = [
   {id:'c117', cost:2, name:'レプラホーン', type:'ユニット', atk:1, hp:1, keyword:'', trigger:'登場時', effect:'登場時、あなたのユニット1体に装甲:1を与える', aiRole:'', effects:[{trigger:'battlecry',kind:'grantArmor',amount:1,anim:true,target:{side:'ally',zone:'unit',select:'choose',count:1},ai:{easy:'armorAllyEasy',normal:'armorAlly',hard:'armorAlly'},log:'レプラホーン登場時：「{target}」に装甲:1を与えた（装甲:{amount}）',logClass:'heal'}]},
   {id:'c118', cost:5, name:'ポルターガイスト', type:'ユニット', atk:2, hp:2, keyword:'', trigger:'死亡時', effect:'このユニットが場にいる限り、あなたのユニットは睡眠にならない。死亡時、クイックシルバー1枚を手札に加える', aiRole:'', effects:[{trigger:'aura',kind:'sleepImmunity'},{trigger:'deathrattle',kind:'addCardToHand',cardId:'c119',log:'ポルターガイスト死亡時：「クイックシルバー」を手札に加えた',logClass:'important'}]},
   {id:'c119', cost:4, name:'クイックシルバー', type:'ユニット', atk:1, hp:2, keyword:'', trigger:'', effect:'このユニットが場にいる限り、あなたのユニットは睡眠にならない', aiRole:'', effects:[{trigger:'aura',kind:'sleepImmunity'}]},
+  {id:'c120', cost:4, name:'黄泉返り', type:'スペル', atk:0, hp:0, keyword:'', trigger:'', effect:'自分の墓地のユニット1体を選んで場に出す。そのユニットは速攻を得る。相手ターン終了時にそのユニットを破壊する', aiRole:'', effects:[{trigger:'play',kind:'revive',ai:{easy:'reviveOrNull',normal:'reviveOrNull',hard:'reviveOrNull'}}]},
 ];
 
 // トークンコスト（将来バウンスで手札に戻したときの出し直しコスト）。

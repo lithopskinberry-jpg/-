@@ -352,6 +352,8 @@ function dragPlaySlotFromX(x, rect) {
 // （まず枠に配置し、離してから対象をタップで選ぶ） /
 // 'target'=単体対象スペル / 'multi'=複数対象（c82等）
 function dragPlayMode(card) {
+  // 黄泉返り：枠に落としてから墓地のユニットを選ぶ（対象を取る配置と同じ扱い）
+  if (getReviveEffect(card)) return 'place';
   if (!needsTarget(card)) return 'play';
   if (card.type === 'ユニット' || card.type === '陣地') return 'place';
   const chooseEff = getChooseEffect(card);
@@ -368,6 +370,8 @@ function dragPlayStillPlayable(card) {
       declaredTargetCandidates(chooseEff).length === 0) return false;
   const searchEff = getSearchEffect(card);
   if (searchEff && searchCandidates(G.player, searchEff).length === 0) return false;
+  const reviveEff = getReviveEffect(card);
+  if (reviveEff && (G.player.field.length >= 5 || graveyardUnits(G.player).length === 0)) return false;
   return true;
 }
 function dragPlayCanStart(card) {
@@ -523,7 +527,8 @@ function updateDragPlay(e) {
     // ユニット・陣地は横位置の枠に配置する（埋まっていれば空き枠へ回避）
     const dragCard = G.player.hand[dragPlayHandIdx(d)];
     const pf = document.getElementById('player-field');
-    if (dragCard && (dragCard.type === 'ユニット' || dragCard.type === '陣地') && pf) {
+    if (dragCard && (dragCard.type === 'ユニット' || dragCard.type === '陣地' ||
+        getReviveEffect(dragCard)) && pf) {
       d.slot = dragPlaySlotFromX(e.clientX, pf.getBoundingClientRect());
       [...pf.children].forEach((slotEl, s) =>
         slotEl.classList.toggle('drag-slot-hover', d.inZone && s === d.slot));
@@ -600,6 +605,11 @@ function abortDragPlay() {
 // 実行自体は対象確定時にまとめて行うので、ルール・オンライン同期は従来どおり。
 // 対象選択中は置いた姿が枠に残る（renderFieldのpending-placement）。
 function enterTargetingAfterPlacement(card, handIdx, slot) {
+  // 黄泉返り：枠が決まったら使用し、墓地選択モーダルへ進む
+  if (getReviveEffect(card)) {
+    executePlayCard(G.player, handIdx, null, slot);
+    return;
+  }
   const chooseEff = getChooseEffect(card);
   if (chooseEff && (chooseEff.target.count || 1) > 1) {
     const enemyUnits = G.enemy.field.filter(c => c.type === 'ユニット');
@@ -1217,10 +1227,14 @@ function renderHand() {
   G.player.hand.forEach((card, idx) => {
     const cardEl = document.createElement('div');
     cardEl.className = 'game-card in-hand';
-    const fieldFull = (card.type === 'ユニット' || card.type === '陣地') && G.player.field.length >= 5;
+    const reviveEff = getReviveEffect(card);
+    const fieldFull = ((card.type === 'ユニット' || card.type === '陣地') || reviveEff) &&
+      G.player.field.length >= 5;
     const searchEff = getSearchEffect(card);
     const noSearchCandidate = !!(searchEff && searchCandidates(G.player, searchEff).length === 0);
-    const canPlay = effectiveCost(card) <= G.player.mana && G.isPlayerTurn && !fieldFull && !noSearchCandidate;
+    const noReviveCandidate = !!(reviveEff && graveyardUnits(G.player).length === 0);
+    const canPlay = effectiveCost(card) <= G.player.mana && G.isPlayerTurn && !fieldFull &&
+      !noSearchCandidate && !noReviveCandidate;
     if (canPlay) cardEl.classList.add('playable');
     if (G.selectedCard?.source === 'hand' && G.selectedCard?.idx === idx) cardEl.classList.add('selected');
 

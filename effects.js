@@ -21,6 +21,15 @@ const LISTENER_TRIGGERS = {
 function onCardEnterField(pl, bc) {
   const uid = bc.uid;
 
+  // シジルコスト割引（天魔の魔女）：在場効果として場入り時に付与する。
+  // 登場時効果が発動しない入り方（黄泉返り・奪取・オンライン復元）でも働くよう、
+  // 二重付与防止フラグで管理する（復元時はシリアライズされたフラグで判定）。
+  const discount = getSigilDiscountAmount(bc);
+  if (discount > 0 && !bc._discountApplied && bc.effect !== '【無効化済み】') {
+    pl.sigilDiscount = (pl.sigilDiscount || 0) + discount;
+    bc._discountApplied = true;
+  }
+
   // 睡眠無効オーラ（ポルターガイスト等）：オーラ源が出たら眠っている味方を
   // 全員起こし、オーラ下で召喚された味方（自身・トークン・奪取含む）も
   // 召喚酔いなしにする。睡眠で付いた攻撃済み扱いも解除する
@@ -100,6 +109,7 @@ function onCardLeaveField(pl, uid) {
   const leavingDiscount = leaving ? getSigilDiscountAmount(leaving) : 0;
   if (leaving && leavingDiscount > 0 && leaving.effect !== '【無効化済み】') {
     pl.sigilDiscount = Math.max(0, (pl.sigilDiscount || 0) - leavingDiscount);
+    leaving._discountApplied = false; // 奪取先で再付与できるようにする
     addLog(`${leaving.name}が場を離れた：シジルコストが元に戻った`, 'damage');
   }
   pl.sotListeners           = pl.sotListeners.filter(l => l.uid !== uid);
@@ -148,8 +158,10 @@ function triggerEndOfTurn(pl) {
 }
 
 // 相手ターン終了時トリガーをまとめて発火する（自分のターンが終わった＝相手にとってoppEOT）
+// 黄泉返りの帰還は、相手のターン終了時効果（EOT→OppEOT）の処理後に行う
 function triggerOppEndOfTurn(pl) {
   [...pl.oppEotListeners].forEach(l => l.fn());
+  if (typeof processReviveReturns === 'function') processReviveReturns(pl);
 }
 
 function endTurn() {

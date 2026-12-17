@@ -87,6 +87,10 @@ function serializeState(G) {
       hasAttacked: !!c.hasAttacked,
       shieldBroken: !!c.shieldBroken,
       armor: c.armor || 0, // 付与された装甲（両画面で一致させる）
+      // 黄泉返りの帰還スケジュール：元の持ち主（Host座標のplayer/enemy）
+      discountApplied: !!c._discountApplied, // シジル割引の二重付与防止
+      reviveReturnOwner: c._reviveOwner
+        ? (c._reviveOwner === G.player ? 'player' : 'enemy') : null,
       isToken: !!(c._isToken || c.isToken ||
         (typeof c.id === 'string' && c.id.startsWith('tok_'))),
       slot: c._slot, // 盤面5枠の位置（両画面で配置を揃える）
@@ -135,6 +139,7 @@ function deserializeState(snap) {
   function restoreCard(c) {
     const card = { ...c };
     if (Number.isInteger(card.slot)) card._slot = card.slot;
+    if (card.discountApplied) card._discountApplied = true;
     const isTok = card.isToken || (typeof card.id === 'string' && card.id.startsWith('tok_'));
     if (isTok && !card.cost) {
       if (typeof TOKEN_COSTS !== 'undefined' && TOKEN_COSTS[card.id] !== undefined) {
@@ -192,6 +197,16 @@ function deserializeState(snap) {
 
   // RNGを復元
   SyncRng.seed(newG._rngState);
+
+  // 黄泉返りの帰還スケジュールを持ち主オブジェクトへの参照に戻す
+  // （Guest側でplayer/enemyを反転しても参照先は正しい側を指す）
+  [newG.player, newG.enemy].forEach(pl => {
+    pl.field.forEach(c => {
+      if (c.reviveReturnOwner === 'player') c._reviveOwner = newG.player;
+      else if (c.reviveReturnOwner === 'enemy') c._reviveOwner = newG.enemy;
+      delete c.reviveReturnOwner;
+    });
+  });
 
   // フィールドカードのリスナーを再登録
   // ※onCardEnterField はeffects.js に定義されており G を参照する
@@ -566,6 +581,11 @@ async function applyGuestAction(type, payload) {
       } else if (pending && pending.kind === 'recoverSpell') {
         const picked = graveyardSpells(G.enemy).find(c => c.id === payload.cardId);
         if (picked) recoverSpellFromGraveyard(G.enemy, picked);
+        G._pendingSearch = null;
+      } else if (pending && pending.kind === 'revive') {
+        // c120黄泉返り：Guestの墓地ユニット選択を検証して、選んだ枠に蘇生する
+        const picked = graveyardUnits(G.enemy).find(c => c.id === payload.cardId);
+        if (picked) reviveUnitFromGraveyard(G.enemy, picked, pending.slot);
         G._pendingSearch = null;
       } else if (pending && pending.filter) {
         const idx = G.enemy.deck.findIndex(c =>

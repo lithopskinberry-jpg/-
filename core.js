@@ -724,6 +724,59 @@ function recoverSpellFromGraveyard(pl, entry) {
   addLog(`${actorLabel(pl)}：墓地から「${entry.name}」を手札に加えた`, 'important');
   return true;
 }
+function graveyardUnits(pl) {
+  return ensureGraveyard(pl).filter(c => c.type === 'ユニット');
+}
+// 黄泉返り（c120）：墓地のユニット1体を場に出す。召喚ではないので
+// 登場時効果・相手召喚時リスナーは発動しない。速攻を得て即攻撃でき、
+// 相手ターン終了時に破壊される（帰還スケジュールは _reviveOwner に
+// 元の持ち主への参照を持ち、奪取されても持ち主は変わらない）。
+// バウンスで手札に戻ればスケジュールは消える（手札カードは素の定義から作る）。
+function reviveUnitFromGraveyard(pl, entry, slot) {
+  const grave = ensureGraveyard(pl);
+  const idx = grave.indexOf(entry);
+  if (idx < 0 || entry.type !== 'ユニット' || pl.field.length >= FIELD_SLOTS) return null;
+  grave.splice(idx, 1);
+  // 素の定義／トークン定義に戻してから盤面カード化する（バフ・ダメージ・
+  // 無効化・装甲は墓地から持ち込まない。バウンスの手札カード化と同じ経路）
+  const base = makeBouncedHandCard(entry);
+  const bc = createBoardCard(base);
+  bc.sleeping = false; // 速攻付与
+  if (!(bc.keyword || '').includes('速攻')) {
+    bc.keyword = bc.keyword ? `${bc.keyword}・速攻` : '速攻';
+  }
+  bc._reviveOwner = pl;
+  bc._owner = pl;
+  assignFieldSlot(pl, bc, slot);
+  pl.field.push(bc);
+  addLog(`${actorLabel(pl)}：墓地から「${bc.name}」を場に出した（速攻）`, 'important');
+  onCardEnterField(pl, bc); // オーラ・在場リスナーは通常どおり働く
+  return bc;
+}
+// 黄泉返りの帰還：持ち主にとっての相手ターン終了時に破壊する。
+// 障壁では防げない（checkShieldを通さない）。奪取されていても
+// 元の持ち主の墓地へ戻り、死亡時効果も元の持ち主のものとして発動する。
+// 呼び出しは triggerOppEndOfTurn(ownerPl) の最後（相手EOT効果の後）。
+function processReviveReturns(ownerPl) {
+  const due = [];
+  [G.player, G.enemy].forEach(fieldPl => {
+    fieldPl.field.forEach(u => {
+      if (u.type === 'ユニット' && u._reviveOwner === ownerPl) due.push({fieldPl, unit: u});
+    });
+  });
+  if (due.length === 0) return;
+  // まず全員を場から除去して枠を空ける（フェニックスのトークン召喚等のため）
+  due.forEach(({fieldPl, unit}) => {
+    onCardLeaveField(fieldPl, unit.uid);
+    fieldPl.field = fieldPl.field.filter(c => c !== unit);
+    sendToGraveyard(ownerPl, unit);
+    addLog(`「${unit.name}」は黄泉返りの時限で破壊された`, 'damage');
+  });
+  due.forEach(({unit}) => triggerDeathrattle(unit, ownerPl));
+  cleanDeadUnits();
+  checkHp(G.player);
+  checkHp(G.enemy);
+}
 // フギン：デッキの上amount枚から1枚を手札へ、残りは順序そのままデッキの下へ。
 // ログにカード名は出さない（オンラインで相手に見えないようにする）
 function resolveLookTopPick(pl, amount, picked) {
@@ -961,7 +1014,10 @@ function showCardConfirm(handIdx) {
   const cancelBtn = document.getElementById('confirm-cancel-btn');
 
   label.textContent = `「${card.name}」(${effectiveCost(card)}マナ)`;
-  const fieldFull = (card.type === 'ユニット' || card.type === '陣地') && G.player.field.length >= 5;
+  const reviveEff = getReviveEffect(card);
+  const fieldFull = ((card.type === 'ユニット' || card.type === '陣地') || reviveEff) &&
+    G.player.field.length >= 5;
+  const noReviveCandidate = !!(reviveEff && graveyardUnits(G.player).length === 0);
   // 陣地対象で候補なしなら使用不可（c61万陣破：宣言 zone:'shrine' + skipIfNoCandidate）
   const confirmChoose = getChooseEffect(card);
   const noFieldTarget = !!(confirmChoose && confirmChoose.target.zone === 'shrine' &&
@@ -970,17 +1026,27 @@ function showCardConfirm(handIdx) {
   // サーチ（c103/c104）：デッキに候補がなければ使用不可
   const searchEff = getSearchEffect(card);
   const noSearchCandidate = !!(searchEff && searchCandidates(G.player, searchEff).length === 0);
-  const canPlay = effectiveCost(card) <= G.player.mana && !fieldFull && !noFieldTarget && !noSearchCandidate;
+  const canPlay = effectiveCost(card) <= G.player.mana && !fieldFull && !noFieldTarget &&
+    !noSearchCandidate && !noReviveCandidate;
   playBtn.disabled = !canPlay;
   playBtn.textContent = !canPlay && fieldFull ? 'フィールド満員'
-    : !canPlay && (noFieldTarget || noSearchCandidate) ? '対象なし'
+    : !canPlay && (noFieldTarget || noSearchCandidate || noReviveCandidate) ? '対象なし'
     : canPlay ? '召喚・使用' : 'マナ不足';
 
   playBtn.onclick = () => {
     if (effectiveCost(card) > G.player.mana) return;
     if ((card.type === 'ユニット' || card.type === '陣地') && G.player.field.length >= 5) return;
+    if (reviveEff && (G.player.field.length >= 5 || graveyardUnits(G.player).length === 0)) return;
     bar.classList.remove('active');
-    if (needsTarget(card) && (card.type === 'ユニット' || card.type === '陣地')) {
+    if (reviveEff) {
+      // 黄泉返り：まず置く枠を選んでから、墓地のユニットを選ぶ
+      G.phase = 'place-select';
+      G.placeSelect = {card, handIdx};
+      updateTargetPrompt(card);
+      document.getElementById('ctrl-status').textContent =
+        `置く枠を選んでください（${card.name}）`;
+      renderAll();
+    } else if (needsTarget(card) && (card.type === 'ユニット' || card.type === '陣地')) {
       // 対象を取る召喚・設置は、まず置く枠を選んでから対象をタップで選ぶ
       G.phase = 'place-select';
       G.placeSelect = {card, handIdx};
@@ -1113,6 +1179,10 @@ function isTokenCard(card) {
 // サーチ宣言（c103アリアドネの糸 / c104パンドラの箱）
 function getSearchEffect(card) {
   return getCardEffects(card, 'play').find(e => e.kind === 'search') || null;
+}
+// 蘇生宣言（c120黄泉返り）：墓地ユニット選択＋配置枠選択が要るスペル
+function getReviveEffect(card) {
+  return getCardEffects(card, 'play').find(e => e.kind === 'revive') || null;
 }
 function searchFilterMatch(card, filter) {
   if (!card || !filter) return false;
@@ -1669,6 +1739,8 @@ function applyDeclaredEffect(pl, source, effect, target) {
               sleeping: true, hasAttacked: false, armor: 0 // 仕様決定：他のトークンと同じく召喚酔いあり。装甲は持ち越さない
             };
             chimera._slot = targetUnit._slot; // 元の枠を引き継ぐ
+            // 黄泉返りの帰還スケジュールは変化後の姿に引き継ぐ
+            if (targetUnit._reviveOwner) chimera._reviveOwner = targetUnit._reviveOwner;
             targetOwner.field.push(chimera);
             wakeAlliesUnderSleepImmunity(targetOwner); // 睡眠無効オーラ下なら召喚酔いなし
             addLog(`${actorLabel(targetOwner)}の場に${x}/${x}キメラ召喚`, 'important');
@@ -1850,6 +1922,8 @@ function applyDeclaredEffect(pl, source, effect, target) {
             tempBuffs: [], _isToken: true, armor: 0, // 装甲は持ち越さない
           };
           pig._slot = targetUnit._slot; // 元の枠を引き継ぐ
+          // 黄泉返りの帰還スケジュールは変化後の姿に引き継ぐ
+          if (targetUnit._reviveOwner) pig._reviveOwner = targetUnit._reviveOwner;
           targetOwner.field.splice(idx, 1, pig);
           addLog(`「${targetUnit.name}」は${pig.atk}/${pig.hp}の豚に変えられた`, 'damage');
           logSuppressed = true;
@@ -1920,10 +1994,34 @@ function applyDeclaredEffect(pl, source, effect, target) {
         logSuppressed = true;
         break;
       }
+      case 'revive': {
+        // c120黄泉返り：自分の墓地のユニット1体を選んで場に出す。
+        // 配置枠は target.slot（タップ／ドラッグの枠選択・オンラインGuestの枠）
+        const candidates = graveyardUnits(pl);
+        if (candidates.length === 0 || pl.field.length >= FIELD_SLOTS) {
+          logSuppressed = true; break;
+        }
+        const slot = (target && Number.isInteger(target.slot)) ? target.slot : undefined;
+        if (pl === G.player && G._applyingGuestAction) {
+          G._pendingSearch = { kind: 'revive', slot };
+          addLog('相手が墓地からユニットを選んでいます', null);
+        } else if (pl === G.player) {
+          G.phase = 'search';
+          G.searchMode = { effect, sourceName: source ? source.name : '', slot };
+          showSearchModal(effect, source ? source.name : '');
+        } else {
+          const pick = (typeof aiChooseReviveCard === 'function')
+            ? aiChooseReviveCard(pl, opp, candidates)
+            : candidates[0];
+          if (pick) reviveUnitFromGraveyard(pl, pick, slot);
+        }
+        logSuppressed = true;
+        break;
+      }
       case 'sigilAdd': {
         // c100天魔の魔女：登場時、シジルを1種類選んで追加する（場を離れても残る）
-        // ＋場にいる限りコスト割引（解除は onCardLeaveField / applyNullify が宣言 discount を読んで行う）
-        pl.sigilDiscount = (pl.sigilDiscount || 0) + (effect.discount || 0);
+        // コスト割引は「場にいる限り」の在場効果として onCardEnterField が付与する
+        // （黄泉返りで登場時効果なしに場に出ても割引は働く）
         const candidates = SIGIL_LIST.filter(s =>
           s.id !== pl.sigil.id && !(pl.extraSigils || []).includes(s.id));
         if (candidates.length === 0) {
@@ -2244,6 +2342,21 @@ function executePlayCard(pl, handIdx, target, slot) {
       return;
     }
 
+    // 黄泉返り：墓地にユニットがいない／場が満員ならキャンセル・返金
+    const reviveEffect = getReviveEffect(card);
+    if (reviveEffect && (graveyardUnits(pl).length === 0 || pl.field.length >= FIELD_SLOTS)) {
+      pl.mana += effectiveCost(card);
+      pl.hand.splice(handIdx, 0, card);
+      G.phase = 'main';
+      G.selectedCard = null;
+      G.targetingMode = null;
+      clearTargetPrompt();
+      addLog(`「${card.name}」：${pl.field.length >= FIELD_SLOTS
+        ? 'フィールドが満員です' : '墓地にユニットがいません'}`, null);
+      renderAll();
+      return;
+    }
+
     // サーチで候補がなければキャンセル・返金（UIでも使用不可にしている）
     const searchEffect = getSearchEffect(card);
     if (searchEffect && searchCandidates(pl, searchEffect).length === 0) {
@@ -2265,7 +2378,9 @@ function executePlayCard(pl, handIdx, target, slot) {
     // スペルのダメージ・回復数字用に、解決前のHPと座標を捕捉する
     const spellSnap = G._applyingGuestAction ? null : captureSpellSnapshot(card);
     animSpellCutin(card, isOppSpell ? 2100 : 700);
-    applySpell(pl, card, target, isPlayer);
+    // 黄泉返りは配置枠を対象情報として宣言エンジンへ渡す
+    applySpell(pl, card,
+      reviveEffect ? {type: 'slot', slot} : target, isPlayer);
     sendToGraveyard(pl, card);
 
     // 自スペル使用時リスナーを発火（ホムンクルス等）
@@ -2907,6 +3022,7 @@ function executeAttack(atkPl, attacker, defPl, target) {
 function choiceCandidates(effect) {
   if (effect.kind === 'lookTop') return G.player.deck.slice(0, effect.amount || 4);
   if (effect.kind === 'recoverSpell') return graveyardSpells(G.player);
+  if (effect.kind === 'revive') return graveyardUnits(G.player);
   return searchCandidates(G.player, effect);
 }
 function cardTileHtml(card, count) {
@@ -2948,6 +3064,8 @@ function showSearchModal(effect, sourceName) {
     subtitle = `デッキの上${Math.min(effect.amount || 4, G.player.deck.length)}枚から1枚選んでください（残りはデッキの下へ）`;
   } else if (effect.kind === 'recoverSpell') {
     subtitle = '墓地のスペルを1枚選んでください';
+  } else if (effect.kind === 'revive') {
+    subtitle = '墓地のユニットを1体選んでください（速攻を得て、相手ターン終了時に破壊されます）';
   } else {
     const f = effect.filter || {};
     const range = f.maxCost !== undefined ? `コスト${f.maxCost}以下のユニット`
@@ -2988,11 +3106,14 @@ function showSearchModal(effect, sourceName) {
 function completeSearchChoice(cardId) {
   if (!G.searchMode) return;
   const effect = G.searchMode.effect;
+  const slot = G.searchMode.slot;
   let picked = null;
   if (effect.kind === 'lookTop') {
     picked = G.player.deck.slice(0, effect.amount || 4).find(c => c.id === cardId);
   } else if (effect.kind === 'recoverSpell') {
     picked = graveyardSpells(G.player).find(c => c.id === cardId);
+  } else if (effect.kind === 'revive') {
+    picked = graveyardUnits(G.player).find(c => c.id === cardId);
   } else {
     picked = G.player.deck.find(c => c.id === cardId && searchFilterMatch(c, effect.filter));
   }
@@ -3003,6 +3124,7 @@ function completeSearchChoice(cardId) {
   if (modal) modal.style.display = 'none';
   if (effect.kind === 'lookTop') resolveLookTopPick(G.player, effect.amount || 4, picked);
   else if (effect.kind === 'recoverSpell') recoverSpellFromGraveyard(G.player, picked);
+  else if (effect.kind === 'revive') reviveUnitFromGraveyard(G.player, picked, slot);
   else resolveSearchPick(G.player, effect, picked);
   if (G.onlineMode && !G._applyingGuestAction) {
     if (Online.myRole === 'host') hostPushSnapshot();
