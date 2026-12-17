@@ -1326,6 +1326,71 @@ function renderHand() {
   });
 }
 
+// ===== キーワード用語集（カード詳細に常時表示） =====
+// 初心者がぱっと見で分かるよう、詳細を開いたときに効果文の下へ
+// 小さく列挙する。盤面・手札の通常表示には出さない。
+const KEYWORD_GLOSSARY = {
+  '守護': '相手はこのユニットを先に攻撃しなければならない（隠密を除く）',
+  '速攻': '出したターンから攻撃できる',
+  '障壁': '不利益なダメージ・効果を1回だけ無効化して剥がれる。味方の不利益効果でも剥がれる（回復・バフは素通り）',
+  '必殺': '戦闘で実際にダメージを与えた相手ユニットを破壊する',
+  'ドレイン': '与えた実ダメージの分だけ自分を回復する',
+  '貫通': '攻撃したユニットのHPを超えたダメージが相手本体へ行く',
+  '先制': '戦闘で相手より先にダメージを与える。倒せば反撃を受けない（両者先制なら同時）',
+  '隠密': '守護がいても本体や他のユニットを攻撃できる',
+  '至高': 'デッキに同名1枚まで、至高全体で合計3枚までしか入れられない',
+  '装甲': '受けるダメージをその数だけ軽減する。キーワード無効化で消える',
+  '睡眠': '攻撃できない状態。基本は持ち主のターン終了時に目覚める',
+  '無効化': 'キーワードや効果を失わせること。装甲も消える',
+  'シジル': '2マナで使える、毎ターン1回までの切り札',
+  '墓地': '破壊された・使い終わったカードが入る場所',
+  '陣地': '場に残って効果を出し続けるカード。攻撃はしない',
+  'トークン': '効果で生まれるカード。デッキには入っていない',
+  'バフ': '攻撃力やHPを上げる効果',
+  'デバフ': '攻撃力やHPを下げる効果',
+};
+// 効果文の中に出てきたら説明を添える用語（keywordフィールド分は別途）
+const GLOSSARY_EFFECT_TERMS = ['装甲', '睡眠', '無効化', 'シジル', '墓地',
+  '陣地', 'トークン', 'バフ', 'デバフ',
+  '守護', '速攻', '障壁', '必殺', 'ドレイン', '貫通', '先制', '隠密', '至高'];
+
+function glossaryTermsForCard(card) {
+  if (!card) return [];
+  const terms = [];
+  const add = (t) => {
+    if (t && KEYWORD_GLOSSARY[t] && !terms.includes(t)) terms.push(t);
+  };
+  (card.keyword || '').split('・').forEach(add);
+  // 付与された装甲（場のユニット）も説明する
+  if (typeof unitArmor === 'function' && unitArmor(card) > 0) add('装甲');
+  const effect = card.effect || '';
+  GLOSSARY_EFFECT_TERMS
+    .filter(t => effect.includes(t))
+    .sort((a, b) => effect.indexOf(a) - effect.indexOf(b))
+    .forEach(add);
+  return terms;
+}
+
+function glossaryLinesForCard(card) {
+  return glossaryTermsForCard(card)
+    .map(t => `${t}：${KEYWORD_GLOSSARY[t]}`);
+}
+
+// 詳細画面の用語集ブロックへ描画（用語がなければ空にして隠す）
+function renderKeywordGlossary(el, card) {
+  if (!el) return;
+  const lines = glossaryLinesForCard(card);
+  el.innerHTML = lines
+    .map(line => {
+      const i = line.indexOf('：');
+      const term = line.slice(0, i);
+      const def = line.slice(i + 1);
+      return `<div><span style="color:#6ec3ff;font-weight:700">${term}</span>：${def}</div>`;
+    })
+    .join('');
+  el.style.display = lines.length ? '' : 'none';
+}
+
 // ===== デッキ構築 カード詳細モーダル =====
 let _deckModalCard = null;  // モーダルで現在表示中のカード
 
@@ -1364,6 +1429,7 @@ function showDeckCardDetail(card) {
   if (card.trigger) parts.push(`◆${card.trigger}`);
   if (card.effect) parts.push(card.effect);
   document.getElementById('ddm-effect').textContent = parts.join('\n');
+  renderKeywordGlossary(document.getElementById('ddm-glossary'), card);
 
   // ボタン表示更新（追加可否・デッキ枚数）
   _updateDeckModalButtons();
@@ -1484,6 +1550,7 @@ function showCardDetail(card, pl) {
   if (card.trigger) parts.push(`◆${card.trigger}`);
   if (card.effect) parts.push(card.effect);
   document.getElementById('cdt-effect').textContent = parts.join('　');
+  renderKeywordGlossary(document.getElementById('cdt-glossary'), card);
 }
 
 // ===== TOOLTIP =====
@@ -1497,6 +1564,7 @@ function addTooltip(el, card) {
   if (typeof unitArmor === 'function' && unitArmor(card) > 0) parts.push(`装甲:${unitArmor(card)}`);
   if (card.trigger) parts.push(`◆${card.trigger}`);
   if (card.effect) parts.push(card.effect);
+  glossaryLinesForCard(card).forEach(line => parts.push(line));
   if (parts.length === 0) return;
 
   const tt = document.getElementById('tooltip');

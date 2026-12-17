@@ -618,6 +618,9 @@ function showMulliganDetail(card) {
   if (card.trigger) parts.push(`◆${card.trigger}`);
   if (card.effect)  parts.push(card.effect);
   document.getElementById('mulligan-detail-effect').textContent = parts.join('　');
+  if (typeof renderKeywordGlossary === 'function') {
+    renderKeywordGlossary(document.getElementById('mulligan-detail-glossary'), card);
+  }
 }
 
 function toggleMulliganSelect(idx) {
@@ -3477,7 +3480,9 @@ function choiceCandidates(effect) {
   return searchCandidates(G.player, effect);
 }
 function cardTileHtml(card, count) {
-  const kw = card.keyword ? `<div style="font-size:0.68rem;color:#e2b4ff;padding:0 4px">${card.keyword}</div>` : '';
+  const kwTitle = (typeof glossaryLinesForCard === 'function')
+    ? glossaryLinesForCard(card).join('\n') : '';
+  const kw = card.keyword ? `<div style="font-size:0.68rem;color:#e2b4ff;padding:0 4px" title="${kwTitle}">${card.keyword}</div>` : '';
   const eff = card.effect ? `<div style="font-size:0.68rem;color:#aaa;padding:2px 5px 6px;line-height:1.35;text-align:left">${card.effect}</div>` : '';
   const countBadge = count > 1
     ? `<span style="position:absolute;top:3px;left:3px;background:rgba(0,0,0,0.72);color:#ffd76a;border-radius:999px;padding:0 6px;font-size:0.72rem;font-weight:bold">×${count}</span>`

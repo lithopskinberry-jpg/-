@@ -657,6 +657,7 @@
   .cdt-kw    { color: var(--purple); font-size: 0.62rem; flex-shrink: 0; }
   .cdt-stats { color: var(--accent2); font-weight: 700; font-size: 0.68rem; flex-shrink: 0; }
   .cdt-effect{ color: var(--text); font-size: 0.62rem; line-height: 1.45; }
+  .cdt-glossary{ color: var(--text2); font-size: 0.56rem; line-height: 1.4; border-top: 1px dashed var(--border); padding-top: 2px; margin-top: 1px; }
   .cdt-hint  { color: var(--text2); font-size: 0.58rem; font-style: italic; }
 
   /* ── フィールドエリア ── */
@@ -1539,7 +1540,7 @@
         <div class="mode-desc">ルームを作成して友人と対戦しよう。</div>
       </div>
     </button>
-    <div style="text-align:center;font-size:0.7rem;color:rgba(0,0,0,0.45);">Ver. 2026.12.18b</div>
+    <div style="text-align:center;font-size:0.7rem;color:rgba(0,0,0,0.45);">Ver. 2026.12.18c</div>
   </div>
 </div>
 
@@ -1731,6 +1732,7 @@
         <div class="cdt-kw" id="cdt-kw"></div>
         <div class="cdt-stats" id="cdt-stats"></div>
         <div class="cdt-effect" id="cdt-effect"></div>
+        <div class="cdt-glossary" id="cdt-glossary" style="display:none"></div>
       </div>
     </div>
   </div>
@@ -1870,6 +1872,7 @@
         <div id="mulligan-detail-kw" style="color:var(--purple);font-size:0.62rem;"></div>
         <div id="mulligan-detail-stats" style="color:var(--accent2);font-weight:700;font-size:0.7rem;"></div>
         <div id="mulligan-detail-effect" style="color:var(--text);font-size:0.65rem;line-height:1.45;"></div>
+          <div id="mulligan-detail-glossary" style="display:none;color:var(--text2);font-size:0.58rem;line-height:1.4;border-top:1px dashed var(--border);padding-top:2px;"></div>
       </div>
     </div>
   </div>
@@ -1910,6 +1913,7 @@
       <div id="ddm-kw" style="color:var(--purple);font-size:0.8rem;"></div>
       <div id="ddm-stats" style="color:var(--green);font-size:0.85rem;font-weight:700;"></div>
       <div id="ddm-effect" style="color:var(--text);font-size:0.8rem;line-height:1.6;margin-top:0.2rem;white-space:pre-line;"></div>
+      <div id="ddm-glossary" style="display:none;color:var(--text2);font-size:0.7rem;line-height:1.5;border-top:1px dashed var(--border);padding-top:0.35rem;margin-top:0.2rem;"></div>
     </div>
     <!-- ボタンエリア -->
     <div style="padding:0.7rem 1rem;border-top:1px solid var(--border);flex-shrink:0;display:flex;flex-direction:column;gap:0.4rem;">
