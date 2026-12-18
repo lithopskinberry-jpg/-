@@ -1426,7 +1426,7 @@ function showDeckCardDetail(card) {
   document.getElementById('ddm-stats').textContent =
     card.type === 'ユニット' ? `ATK ${card.atk}  /  HP ${card.hp}` : '';
   const parts = [];
-  if (card.trigger) parts.push(`◆${card.trigger}`);
+  if (card.trigger && !(card.effect || '').includes('\n')) parts.push(`◆${card.trigger}`);
   if (card.effect) parts.push(card.effect);
   document.getElementById('ddm-effect').textContent = parts.join('\n');
   renderKeywordGlossary(document.getElementById('ddm-glossary'), card);
@@ -1547,7 +1547,7 @@ function showCardDetail(card, pl) {
   }
 
   const parts = [];
-  if (card.trigger) parts.push(`◆${card.trigger}`);
+  if (card.trigger && !(card.effect || '').includes('\n')) parts.push(`◆${card.trigger}`);
   if (card.effect) parts.push(card.effect);
   document.getElementById('cdt-effect').textContent = parts.join('　');
   renderKeywordGlossary(document.getElementById('cdt-glossary'), card);
@@ -1562,7 +1562,7 @@ function addTooltip(el, card) {
   const parts = [];
   if (card.keyword) parts.push(`[${card.keyword}]`);
   if (typeof unitArmor === 'function' && unitArmor(card) > 0) parts.push(`装甲:${unitArmor(card)}`);
-  if (card.trigger) parts.push(`◆${card.trigger}`);
+  if (card.trigger && !(card.effect || '').includes('\n')) parts.push(`◆${card.trigger}`);
   if (card.effect) parts.push(card.effect);
   glossaryLinesForCard(card).forEach(line => parts.push(line));
   if (parts.length === 0) return;
@@ -1572,7 +1572,7 @@ function addTooltip(el, card) {
   // PC: hover
   el.addEventListener('mouseenter', (e) => {
     _ttCard = card;
-    tt.innerHTML = `<div class="tt-name">${card.name}</div><div class="tt-effect">${parts.join('<br>')}</div>`;
+    tt.innerHTML = `<div class="tt-name">${card.name}</div><div class="tt-effect">${parts.join('<br>').replace(/\n/g, '<br>')}</div>`;
     tt.classList.add('active');
     moveTT(e);
   });

@@ -615,7 +615,7 @@ function showMulliganDetail(card) {
   document.getElementById('mulligan-detail-stats').textContent =
     card.type === 'ユニット' ? `ATK ${card.atk}  /  HP ${card.hp}` : '';
   const parts = [];
-  if (card.trigger) parts.push(`◆${card.trigger}`);
+  if (card.trigger && !(card.effect || '').includes('\n')) parts.push(`◆${card.trigger}`);
   if (card.effect)  parts.push(card.effect);
   document.getElementById('mulligan-detail-effect').textContent = parts.join('　');
   if (typeof renderKeywordGlossary === 'function') {
