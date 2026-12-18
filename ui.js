@@ -939,6 +939,9 @@ function renderAll() {
   const badge = document.getElementById('enemy-sigil-badge');
   if (badge && ehp) badge.textContent = `${ehp.icon} ${ehp.name}`;
 
+  // プレイヤープロフィール（肖像アイコン＋名前）
+  renderBattleProfiles();
+
   // Mana gems
   const gemsEl = document.getElementById('player-mana-gems');
   gemsEl.innerHTML = '';
@@ -1780,6 +1783,203 @@ if (typeof window !== 'undefined' && window.addEventListener) {
   window.addEventListener('popstate', backGuardOnPopState);
 }
 
+
+// ===== プレイヤープロフィール（名前・アイコン）Ver. 2026.12.18n =====
+// 将来のランダムマッチを見越した表示用プロフィール。ゲームロジックには影響しない。
+// アイコンは既存カード絵（card/<id>.jpg）のサムネイル。絵が未アップロードの
+// c126〜c135 は選択肢から外す（絵が揃ったら PROFILE_ICON_MAX_ID を上げる）。
+const PROFILE_STORAGE_KEY = 'dcg_player_profile';
+const PROFILE_NAME_MAX = 12;
+const PROFILE_DEFAULT_NAME = 'プレイヤー';
+const PROFILE_DEFAULT_ICON_ID = 'c100'; // 天魔の魔女（タイトル画面の子）
+const PROFILE_ICON_MAX_ID = 125;
+const PROFILE_AI_NAME = 'AI';
+
+function profileIconIds() {
+  return ALL_CARDS
+    .filter(c => {
+      const m = /^c(\d+)$/.exec(c.id);
+      return m && Number(m[1]) <= PROFILE_ICON_MAX_ID;
+    })
+    .map(c => c.id);
+}
+function isValidProfileIconId(iconId) {
+  return profileIconIds().includes(iconId);
+}
+// AI側アイコンは対戦ごとに c1〜c125 からランダムに決める。
+// 自分のアイコンと同じ絵は候補から外し、相手と区別がつくようにする。
+// rng はテストで乱数を固定するための差し替え口（通常は Math.random）。
+function pickRandomAiIconId(excludeIconId, rng) {
+  const ids = profileIconIds().filter(id => id !== excludeIconId);
+  const rand = (typeof rng === 'function') ? rng : Math.random;
+  const idx = Math.min(ids.length - 1, Math.max(0, Math.floor(rand() * ids.length)));
+  return ids[idx];
+}
+let _aiBattleProfile = null; // 現在の対戦で使うAIプロフィール（対戦中は固定）
+// 対戦開始時に呼んでAIアイコンを抽選し直す（次の対戦では再抽選される）
+function rollAiBattleProfile(rng) {
+  const mine = loadPlayerProfile();
+  _aiBattleProfile = {
+    name: PROFILE_AI_NAME,
+    iconId: pickRandomAiIconId(mine.iconId, rng),
+  };
+  return { ..._aiBattleProfile };
+}
+function currentAiBattleProfile() {
+  if (!_aiBattleProfile) return rollAiBattleProfile();
+  return { ..._aiBattleProfile };
+}
+// 名前の正規化：前後空白を除き、最大12文字（コードポイント単位）。空なら初期値。
+function sanitizeProfileName(name) {
+  const trimmed = String(name == null ? '' : name).trim();
+  const sliced = [...trimmed].slice(0, PROFILE_NAME_MAX).join('');
+  return sliced || PROFILE_DEFAULT_NAME;
+}
+// innerHTML に名前を入れる箇所のためのエスケープ（表示は原則 textContent を使う）
+function escapeProfileHtml(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+// 任意の入力（保存データ・相手から受信したプロフィール）を安全な形に整える
+function normalizeProfile(raw) {
+  const p = (raw && typeof raw === 'object') ? raw : {};
+  return {
+    name: sanitizeProfileName(p.name),
+    iconId: isValidProfileIconId(p.iconId) ? p.iconId : PROFILE_DEFAULT_ICON_ID,
+  };
+}
+function loadPlayerProfile() {
+  try {
+    const raw = localStorage.getItem(PROFILE_STORAGE_KEY);
+    return normalizeProfile(raw ? JSON.parse(raw) : null);
+  } catch (e) { return normalizeProfile(null); }
+}
+function savePlayerProfile(profile) {
+  const p = normalizeProfile(profile);
+  try { localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(p)); } catch (e) { /* 保存不可でも続行 */ }
+  return p;
+}
+function profileIconCardName(iconId) {
+  const card = ALL_CARDS.find(c => c.id === iconId);
+  return card ? card.name : '';
+}
+// アイコン要素の中身をカード絵にする。絵が無い場合は絵文字フォールバックを残す。
+function renderProfileIconEl(el, profile, fallbackEmoji) {
+  if (!el || typeof el.appendChild !== 'function'
+      || typeof document === 'undefined' || typeof document.createElement !== 'function') return;
+  const p = normalizeProfile(profile);
+  // renderAll のたびに画像を作り直すとちらつくため、同じアイコンなら据え置く
+  if (el.dataset && el.dataset.profileIconId === p.iconId && el.children.length > 0) {
+    el.title = p.name;
+    return;
+  }
+  if (el.dataset) el.dataset.profileIconId = p.iconId;
+  el.innerHTML = '';
+  const fb = document.createElement('span');
+  fb.className = 'profile-portrait-fallback';
+  fb.textContent = fallbackEmoji || '🧙';
+  el.appendChild(fb);
+  const img = document.createElement('img');
+  img.className = 'profile-portrait-img';
+  img.src = `card/${p.iconId}.jpg`;
+  img.alt = profileIconCardName(p.iconId);
+  img.onerror = () => { img.remove(); };
+  el.appendChild(img);
+  el.title = p.name;
+}
+function renderTitleProfile() {
+  const p = loadPlayerProfile();
+  renderProfileIconEl(document.getElementById('title-profile-icon'), p, '🧙');
+  const nameEl = document.getElementById('title-profile-name');
+  if (nameEl) nameEl.textContent = p.name;
+  // ロビーの名前入力にも反映しておく（オンライン開始時の表示用）
+  const lobbyInput = document.getElementById('lobby-name-input');
+  if (lobbyInput && document.activeElement !== lobbyInput) lobbyInput.value = p.name;
+}
+// 対戦画面の肖像と名前。自分は保存プロフィール、相手は G.enemy.profile
+// （オンラインで受信／対戦開始時に抽選したAIプロフィール）か、
+// なければ現在のAI用プロフィール（対戦中は固定）。
+function renderBattleProfiles() {
+  const mine = (G && G.player && G.player.profile)
+    ? normalizeProfile(G.player.profile) : loadPlayerProfile();
+  const theirs = (G && G.enemy && G.enemy.profile)
+    ? normalizeProfile(G.enemy.profile) : currentAiBattleProfile();
+  renderProfileIconEl(document.getElementById('player-portrait'), mine, '🧙');
+  renderProfileIconEl(document.getElementById('enemy-portrait'), theirs, '🤖');
+  const pName = document.getElementById('player-profile-name');
+  if (pName) pName.textContent = mine.name;
+  const eName = document.getElementById('enemy-profile-name');
+  if (eName) eName.textContent = theirs.name;
+}
+
+// --- 設定画面 ---
+let _profileEditIconId = null; // 設定画面で選択中（未保存）のアイコン
+function openProfileSettings() {
+  const p = loadPlayerProfile();
+  _profileEditIconId = p.iconId;
+  const input = document.getElementById('profile-name-input');
+  if (input) input.value = p.name;
+  const msg = document.getElementById('profile-saved-msg');
+  if (msg) msg.textContent = '';
+  renderProfileIconGrid();
+  updateProfilePreview();
+  showScreen('profile');
+}
+function renderProfileIconGrid() {
+  const grid = document.getElementById('profile-icon-grid');
+  if (!grid) return;
+  grid.innerHTML = '';
+  profileIconIds().forEach(iconId => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'profile-icon-choice' + (iconId === _profileEditIconId ? ' selected' : '');
+    btn.dataset.iconId = iconId;
+    btn.title = profileIconCardName(iconId);
+    const fb = document.createElement('span');
+    fb.textContent = '🧙';
+    btn.appendChild(fb);
+    const img = document.createElement('img');
+    img.src = `card/${iconId}.jpg`;
+    img.alt = profileIconCardName(iconId);
+    img.loading = 'lazy';
+    img.onerror = () => { img.remove(); };
+    btn.appendChild(img);
+    btn.onclick = () => {
+      _profileEditIconId = iconId;
+      renderProfileIconGrid();
+      updateProfilePreview();
+    };
+    grid.appendChild(btn);
+  });
+}
+function updateProfilePreview() {
+  const input = document.getElementById('profile-name-input');
+  const name = sanitizeProfileName(input ? input.value : '');
+  const p = { name, iconId: _profileEditIconId || PROFILE_DEFAULT_ICON_ID };
+  renderProfileIconEl(document.getElementById('profile-preview-icon'), p, '🧙');
+  const nameEl = document.getElementById('profile-preview-name');
+  if (nameEl) nameEl.textContent = name;
+  const sub = document.getElementById('profile-preview-sub');
+  if (sub) sub.textContent = `アイコン：${profileIconCardName(p.iconId)}／対戦画面とオンライン対戦で相手に表示されます`;
+}
+function saveProfileSettings() {
+  const input = document.getElementById('profile-name-input');
+  const saved = savePlayerProfile({
+    name: input ? input.value : '',
+    iconId: _profileEditIconId || PROFILE_DEFAULT_ICON_ID,
+  });
+  _profileEditIconId = saved.iconId;
+  if (input) input.value = saved.name;
+  renderProfileIconGrid();
+  updateProfilePreview();
+  renderTitleProfile();
+  if (typeof renderAll === 'function' && G && G.player) renderBattleProfiles();
+  const msg = document.getElementById('profile-saved-msg');
+  if (msg) msg.textContent = '保存しました';
+  return saved;
+}
+
 // ===== UTILS =====
 function showScreen(id) {
   document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
@@ -1787,6 +1987,7 @@ function showScreen(id) {
 
   if (id === 'game') backGuardArm();
   else backGuardDisarm();
+  if (id === 'title') renderTitleProfile();
   if (id === 'deck') initDeckBuild();
   if (id === 'stats') { refreshSimDeckSelects(); updateSimDeckUI(); }
 }
@@ -1996,5 +2197,9 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('btn-delete-deck')?.addEventListener('click', deleteSelectedDeck);
   document.getElementById('btn-export-decks')?.addEventListener('click', exportDecks);
   document.getElementById('btn-import-decks')?.addEventListener('click', importDecks);
+  // プロフィール：タイトル表示と名前入力のプレビュー追随
+  renderTitleProfile();
+  const profileNameInput = document.getElementById('profile-name-input');
+  if (profileNameInput) profileNameInput.addEventListener('input', updateProfilePreview);
   // 初期画面はタイトル（screen-titleがactive初期値）
 });

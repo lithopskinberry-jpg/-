@@ -127,6 +127,10 @@ function startTutorial() {
     aiThinking: false, discardMode: false, log: [],
     aiSkipCards: new Set(), sigilEchoQueue: 0, pendingSigilEcho: false,
   };
+  // チュートリアル相手もAI戦と同じく、アイコンは開始時にランダム抽選
+  if (typeof rollAiBattleProfile === 'function') {
+    G.enemy.profile = rollAiBattleProfile();
+  }
   G.player.hand = ['c6', 'c10', 'c25'].map(tutorialCard);
   TutorialState = { active: true, stepIndex: 0, enemyScriptIndex: 0, completed: false };
   const overlay = document.getElementById('game-overlay');

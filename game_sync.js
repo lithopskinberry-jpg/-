@@ -47,6 +47,8 @@ const SyncRng = (() => {
 function serializeState(G) {
   function serializePlayer(pl) {
     return {
+      // プロフィール（名前・アイコンID）。Guest側で正規化して表示する
+      profile: pl.profile ? { name: pl.profile.name, iconId: pl.profile.iconId } : null,
       hp: pl.hp,
       maxHp: pl.maxHp,
       mana: pl.mana,
@@ -159,6 +161,8 @@ function deserializeState(snap) {
   function restorePlayer(data) {
     if (!data) return null;
     const pl = {
+      profile: (typeof normalizeProfile === 'function')
+        ? normalizeProfile(data.profile) : (data.profile || null),
       // || だとHP0（決着）が25に戻って勝敗が逆転するため ?? を使う
       hp: data.hp ?? 25,
       maxHp: data.maxHp ?? 25,

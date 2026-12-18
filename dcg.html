@@ -1528,6 +1528,79 @@
     .board { transition: none; }
   }
 
+
+  /* ===== プレイヤープロフィール（Ver. 2026.12.18n） ===== */
+  .title-profile-bar {
+    display: flex; align-items: center; gap: 0.6rem;
+    background: rgba(255,255,255,0.28); border: 2px solid rgba(255,255,255,0.55);
+    border-radius: 50px; padding: 0.35rem 0.5rem 0.35rem 0.4rem;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.15);
+  }
+  .profile-icon {
+    width: 40px; height: 40px; border-radius: 50%; overflow: hidden; flex-shrink: 0;
+    border: 2px solid var(--gold); background: var(--bg3);
+    display: flex; align-items: center; justify-content: center; font-size: 1.2rem;
+    position: relative;
+  }
+  .profile-icon img, .portrait img.profile-portrait-img {
+    width: 100%; height: 100%; object-fit: cover; display: block;
+  }
+  .portrait { overflow: hidden; }
+  .portrait .profile-portrait-fallback {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  }
+  .portrait img.profile-portrait-img { position: relative; z-index: 1; }
+  .title-profile-name {
+    flex: 1; min-width: 0; color: #fff; font-weight: 700; font-size: 0.95rem;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    text-shadow: 0 1px 3px rgba(0,0,0,0.35);
+  }
+  .title-profile-btn {
+    border: none; border-radius: 50px; cursor: pointer; flex-shrink: 0;
+    background: rgba(0,0,0,0.28); color: #fff; font-weight: 700;
+    padding: 0.45rem 0.9rem; font-size: 0.82rem;
+  }
+  .battle-profile-name {
+    max-width: 5.2rem; color: var(--text); font-size: 0.68rem; font-weight: 700;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex-shrink: 1;
+  }
+  #screen-profile { flex-direction: column; background: var(--bg); }
+  .profile-wrap {
+    flex: 1; min-height: 0; overflow-y: auto; width: 100%; max-width: 480px;
+    margin: 0 auto; padding: 0.8rem 1rem 1.2rem;
+    display: flex; flex-direction: column; gap: 0.9rem;
+  }
+  .profile-preview {
+    display: flex; align-items: center; gap: 0.8rem;
+    background: var(--bg2); border: 1px solid var(--border); border-radius: 12px;
+    padding: 0.7rem 0.9rem;
+  }
+  .profile-preview .profile-icon { width: 64px; height: 64px; font-size: 1.8rem; }
+  .profile-preview-name { color: var(--gold); font-weight: 700; font-size: 1.1rem;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .profile-preview-sub { color: var(--text2); font-size: 0.75rem; }
+  .profile-label { color: var(--text2); font-size: 0.8rem; margin-bottom: 0.35rem; }
+  #profile-name-input {
+    width: 100%; background: var(--bg3); border: 1px solid var(--border);
+    border-radius: 8px; color: var(--text); padding: 0.65rem 0.8rem; font-size: 1rem;
+  }
+  .profile-icon-grid {
+    display: grid; grid-template-columns: repeat(5, 1fr); gap: 0.5rem;
+  }
+  .profile-icon-choice {
+    aspect-ratio: 1; border-radius: 50%; overflow: hidden; padding: 0; cursor: pointer;
+    border: 3px solid transparent; background: var(--bg3); position: relative;
+    display: flex; align-items: center; justify-content: center; font-size: 1.3rem;
+  }
+  .profile-icon-choice img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .profile-icon-choice.selected { border-color: var(--gold); box-shadow: 0 0 10px rgba(255,200,60,0.7); }
+  .profile-save-btn {
+    width: 100%; padding: 0.8rem; border: none; border-radius: 10px; cursor: pointer;
+    background: linear-gradient(135deg,#ff6fa8,#ff3e7f); color: #fff;
+    font-weight: 700; font-size: 1rem;
+  }
+  .profile-saved-msg { color: var(--green); font-size: 0.85rem; text-align: center; min-height: 1.2em; }
+
   /* Hero power target select */
   .hp-target-mode .portrait { cursor: pointer; }
   .hp-target-mode .game-card.on-board { cursor: pointer; }
@@ -1539,6 +1612,11 @@
 <div id="screen-title" class="screen active">
   <img class="title-bg-img" src="title.jpg" alt="タイトル" onerror="this.style.display='none'">
   <div class="mode-select-wrap">
+    <div class="title-profile-bar">
+      <div class="profile-icon" id="title-profile-icon">🧙</div>
+      <div class="title-profile-name" id="title-profile-name">プレイヤー</div>
+      <button class="title-profile-btn" id="btn-profile-settings" onclick="openProfileSettings()">⚙ 設定</button>
+    </div>
     <button class="mode-btn ai-mode" onclick="selectMode('ai')">
       <span class="mode-icon">🤖</span>
       <div class="mode-info">
@@ -1560,7 +1638,36 @@
         <div class="mode-desc">はじめての方はこちら。操作しながら基本を覚えよう。</div>
       </div>
     </button>
-    <div style="text-align:center;font-size:0.7rem;color:rgba(0,0,0,0.45);">Ver. 2026.12.18m</div>
+    <div style="text-align:center;font-size:0.7rem;color:rgba(0,0,0,0.45);">Ver. 2026.12.18n</div>
+  </div>
+</div>
+
+<!-- ===== プレイヤープロフィール設定 ===== -->
+<div id="screen-profile" class="screen">
+  <div class="deck-header">
+    <div class="deck-header-top">
+      <button onclick="showScreen('title')" style="padding:0.3rem 0.7rem;background:var(--bg3);border:1px solid var(--border);border-radius:5px;color:var(--text2);cursor:pointer;font-size:0.78rem;flex-shrink:0;">← 戻る</button>
+      <h2 style="line-height:1.2">プロフィール<br>設定</h2>
+    </div>
+  </div>
+  <div class="profile-wrap">
+    <div class="profile-preview">
+      <div class="profile-icon" id="profile-preview-icon">🧙</div>
+      <div style="min-width:0;">
+        <div class="profile-preview-name" id="profile-preview-name">プレイヤー</div>
+        <div class="profile-preview-sub" id="profile-preview-sub">対戦画面とオンライン対戦で相手に表示されます</div>
+      </div>
+    </div>
+    <div>
+      <div class="profile-label">プレイヤー名（最大12文字）</div>
+      <input id="profile-name-input" type="text" maxlength="12" placeholder="名前を入力（最大12文字）" autocomplete="off">
+    </div>
+    <div>
+      <div class="profile-label">アイコン（カード絵から選択）</div>
+      <div class="profile-icon-grid" id="profile-icon-grid"></div>
+    </div>
+    <button class="profile-save-btn" id="btn-profile-save" onclick="saveProfileSettings()">保存する</button>
+    <div class="profile-saved-msg" id="profile-saved-msg"></div>
   </div>
 </div>
 
@@ -1733,6 +1840,7 @@
       <div class="info-deck">🂠 <span id="enemy-deck-count">30</span></div>
       <div class="info-grave" id="enemy-grave" title="相手の墓地" onclick="showGraveyardModal('enemy')">🪦 <span id="enemy-grave-count">0</span></div>
       <div style="flex:1"></div>
+      <div class="battle-profile-name" id="enemy-profile-name"></div>
       <div class="portrait" id="enemy-portrait">🤖</div>
       <div style="flex:1"></div>
       <div id="enemy-sigil-badge" class="sigil-badge" style="pointer-events:none;"></div>
@@ -1753,6 +1861,7 @@
       <div class="mana-text" id="player-mana-text">0/0</div>
       <div style="flex:1"></div>
       <div class="portrait" id="player-portrait">🧙</div>
+      <div class="battle-profile-name" id="player-profile-name"></div>
       <div style="flex:1"></div>
       <div class="info-hp" id="player-hp">25</div>
       <div class="info-deck">🂠 <span id="player-deck-count">30</span></div>

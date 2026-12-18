@@ -680,6 +680,11 @@ function startGame() {
     log: [],
   };
 
+  // AI側プロフィール：アイコンは対戦ごとにランダム抽選（対戦中は固定）
+  if (typeof rollAiBattleProfile === 'function') {
+    G.enemy.profile = rollAiBattleProfile();
+  }
+
   // Initial draw（後攻補正：後攻は4枚＋コイン）
   setupInitialHands(G.player, G.enemy, isFirst);
 

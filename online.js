@@ -85,9 +85,20 @@ function waitForGuest(onJoined) {
 async function uploadSetup(heroId, deckIds) {
   const db   = firebase.database();
   const role = Online.myRole; // 'host' | 'guest'
+  // プロフィール（名前・アイコン）も一緒に送り、相手画面に表示する。
+  // ロビーの名前入力があればそちらを優先し、保存プロフィールにも反映する。
+  let profile = (typeof loadPlayerProfile === 'function')
+    ? loadPlayerProfile() : { name: 'プレイヤー', iconId: 'c100' };
+  const lobbyInput = document.getElementById('lobby-name-input');
+  if (lobbyInput && lobbyInput.value.trim()
+      && typeof savePlayerProfile === 'function') {
+    profile = savePlayerProfile({ name: lobbyInput.value, iconId: profile.iconId });
+    if (typeof renderTitleProfile === 'function') renderTitleProfile();
+  }
   await db.ref(`rooms/${Online.roomId}/setup/${role}`).set({
     heroId,
     deckIds,
+    profile,
     ready: true,
   });
 }
@@ -144,8 +155,11 @@ function hostStartGame(setup) {
   const hostDeck  = buildDeckFromIds(setup.host.deckIds);
   const guestDeck = buildDeckFromIds(setup.guest.deckIds);
 
-  function makePlayerState(hero, deck) {
+  function makePlayerState(hero, deck, profile) {
     return {
+      // 相手から受信したプロフィールは表示前に必ず正規化する（名前・アイコン検証）
+      profile: (typeof normalizeProfile === 'function')
+        ? normalizeProfile(profile) : (profile || null),
       hp: 25, maxHp: 25,
       mana: 0, maxMana: 0,
       deck,
@@ -183,8 +197,8 @@ function hostStartGame(setup) {
     aiDifficulty: 'online',
     aiMemory: { prevPlayerField: [], prevPlayerHp: 25, comboTarget: null },
     aiSkipCards: new Set(),
-    player: makePlayerState(hostHero, hostDeck),
-    enemy:  makePlayerState(guestHero, guestDeck),
+    player: makePlayerState(hostHero, hostDeck, setup.host.profile),
+    enemy:  makePlayerState(guestHero, guestDeck, setup.guest.profile),
     selectedCard: null,
     phase: 'main',
     targetingMode: null,
@@ -389,6 +403,8 @@ function showLobbyMessage(msg) {
 // UI: オンラインメニュー初期化
 // ========================================================
 function initOnlineMenu() {
+  // ロビーの名前入力に保存プロフィールを反映しておく
+  if (typeof renderTitleProfile === 'function') renderTitleProfile();
   // 匿名ログイン
   firebaseSignIn().catch(e => {
     console.error('[Online] 初期ログイン失敗:', e);
