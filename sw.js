@@ -25,8 +25,8 @@ const ICONS = [
   './icon-180.png',
 ];
 
-// カード画像 c1〜c120（存在しないものは無視）
-const CARD_IMAGES = Array.from({length: 120}, (_, i) => `./card/c${i + 1}.jpg`);
+// カード画像 c1〜c129（存在しないものは無視）
+const CARD_IMAGES = Array.from({length: 129}, (_, i) => `./card/c${i + 1}.jpg`);
 
 // トークン画像とタイトル絵（オフラインでも欠けないように事前キャッシュ）
 const TOKEN_IMAGES = [

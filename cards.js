@@ -124,6 +124,10 @@ const ALL_CARDS = [
   {id:'c123', cost:5, name:'オルトロス', type:'ユニット', atk:2, hp:5, keyword:'守護', trigger:'', effect:'このユニットは2以下のダメージを受けない', aiRole:'', effects:[{trigger:'aura',kind:'damageImmuneBelow',amount:2}]},
   {id:'c124', cost:9, name:'ヒュドラ', type:'ユニット', atk:3, hp:6, keyword:'', trigger:'登場時', effect:'相手プレイヤーと敵ユニットからランダムに選んだ対象に1点ダメージを与える。これを9回繰り返す', aiRole:'', effects:[{trigger:'battlecry',kind:'randomPings',amount:1,count:9,logStart:'ヒュドラ登場時：9つの頭が襲いかかる',logClass:'damage'}]},
   {id:'c125', cost:5, name:'デュラハン', type:'ユニット', atk:4, hp:3, keyword:'', trigger:'', effect:'装甲:2', aiRole:'', effects:[{trigger:'aura',kind:'armor',amount:2}]},
+  {id:'c126', cost:4, name:'バジリスク', type:'ユニット', atk:2, hp:4, keyword:'必殺', trigger:'', effect:'', aiRole:''},
+  {id:'c127', cost:3, name:'ケルピー', type:'ユニット', atk:3, hp:2, keyword:'隠密', trigger:'', effect:'', aiRole:''},
+  {id:'c128', cost:2, name:'レッドキャップ', type:'ユニット', atk:2, hp:1, keyword:'先制', trigger:'', effect:'', aiRole:''},
+  {id:'c129', cost:2, name:'ジャック・オー・ランタン', type:'ユニット', atk:1, hp:2, keyword:'障壁', trigger:'死亡時', effect:'相手に1点ダメージ', aiRole:'', effects:[{trigger:'deathrattle',kind:'damage',amount:1,target:{side:'enemy',zone:'face',select:'auto'},log:'ジャック・オー・ランタン：相手に1点ダメージ',logClass:'damage'}]},
 ];
 
 // トークンコスト（将来バウンスで手札に戻したときの出し直しコスト）。
