@@ -1653,11 +1653,138 @@ function setStatus(msg) {
   document.getElementById('ctrl-status').textContent = msg;
 }
 
+// ===== 戻るジェスチャー対策（履歴ガード） =====
+// スマホの画面端スライドはブラウザの「戻る」になり、対戦中でも
+// 前のページへ離脱してしまう。対戦画面に入ったときにダミー履歴を
+// 1つ積み、popstate（戻る）を捕まえて対戦を守る。
+// - 詳細・モーダル・対象選択が開いていれば、まずそれを閉じる
+// - 何も開いていなければ終了確認を出し、キャンセルで対戦継続
+// - タイトル等、対戦画面以外では通常の戻るを妨げない
+let _backGuardArmed = false;
+let _backGuardLeaving = false; // 自分で履歴を消費しているときのpopstate無視用
+
+function backGuardArm() {
+  if (_backGuardArmed) return;
+  try {
+    history.pushState({ dcgBackGuard: true }, '');
+    _backGuardArmed = true;
+  } catch (e) { /* historyが使えない環境では何もしない */ }
+}
+
+// 対戦画面を離れるとき：積んだダミー履歴を消費して、
+// タイトルで余分に1回戻る必要がないようにする
+function backGuardDisarm() {
+  if (!_backGuardArmed) return;
+  _backGuardArmed = false;
+  try {
+    if (history.state && history.state.dcgBackGuard) {
+      _backGuardLeaving = true;
+      history.back();
+    }
+  } catch (e) { _backGuardLeaving = false; }
+}
+
+function backGuardCloseTopLayer() {
+  // サーチ／シジル選択モーダル：選ばないと進めないので閉じずに留まる
+  for (const id of ['modal-search', 'modal-sigil-choice']) {
+    const m = document.getElementById(id);
+    if (m && m.style && m.style.display && m.style.display !== 'none') return true;
+  }
+  // 墓地モーダル
+  const grave = document.getElementById('modal-graveyard');
+  if (grave && grave.style && grave.style.display && grave.style.display !== 'none') {
+    grave.style.display = 'none';
+    return true;
+  }
+  // ログドロワー
+  const drawer = document.getElementById('log-drawer');
+  if (drawer && drawer.classList.contains('active')) {
+    drawer.classList.remove('active');
+    return true;
+  }
+  // カード詳細パネル
+  const panel = document.getElementById('card-detail-panel');
+  if (panel && !panel.classList.contains('hidden')) {
+    panel.classList.add('hidden');
+    return true;
+  }
+  // 対象選択・確認バー（キャンセルボタンと同じ処理）
+  const confirmBar = document.getElementById('card-confirm-bar');
+  const targeting = G && G.phase && G.phase !== 'main';
+  if ((confirmBar && confirmBar.classList.contains('active')) || targeting) {
+    if (G) {
+      G.phase = 'main';
+      G.selectedCard = null;
+      G.targetingMode = null;
+      G.multiTargetStore = null;
+      G.waveStore = null;
+      G.placeSelect = null;
+      G.sigilPlaceSelect = null;
+      G.pendingSigilId = null;
+      G.pendingSigilEcho = false;
+      G.sigilEchoQueue = 0;
+    }
+    if (typeof clearTargetPrompt === 'function') clearTargetPrompt();
+    if (confirmBar) confirmBar.classList.remove('active');
+    if (typeof renderAll === 'function') renderAll();
+    return true;
+  }
+  return false;
+}
+
+function backGuardOnPopState() {
+  if (_backGuardLeaving) { _backGuardLeaving = false; return; }
+  if (!_backGuardArmed) return; // 対戦画面以外：通常の戻るを妨げない
+  const gameScreen = document.getElementById('screen-game');
+  if (!gameScreen || !gameScreen.classList.contains('active')) {
+    _backGuardArmed = false;
+    return;
+  }
+  // 対戦終了後（勝敗オーバーレイ）：タイトルへ戻る
+  if (G && G.gameOver) {
+    _backGuardArmed = false;
+    const overlay = document.getElementById('game-overlay');
+    if (overlay) overlay.classList.remove('active');
+    showScreen('title');
+    return;
+  }
+  // 戻るで消費されたダミー履歴を積み直して、対戦画面に留まる
+  try { history.pushState({ dcgBackGuard: true }, ''); } catch (e) {}
+  // 開いているものがあれば、まずそれを閉じる
+  if (backGuardCloseTopLayer()) return;
+  // 終了確認
+  const inTutorial = !!(G && G.tutorial && typeof skipTutorial === 'function');
+  const canSurrender = !inTutorial && typeof surrenderAvailable === 'function' && surrenderAvailable();
+  const msg = inTutorial
+    ? 'チュートリアルを終了してタイトルに戻りますか？'
+    : canSurrender
+      ? '対戦を終了しますか？\n降参として敗北になります。'
+      : '対戦を終了してタイトルに戻りますか？';
+  if (typeof confirm === 'function' && !confirm(msg)) return; // キャンセル：対戦継続
+  if (inTutorial) {
+    skipTutorial(); // showScreen('title')経由でガードも解除される
+  } else if (canSurrender) {
+    surrender(true); // 確認済み。オンラインは降参として相手に伝わる
+  } else {
+    // マリガン中・開始前：降参扱いにならないのでタイトルへ
+    if (G && G.onlineMode && typeof cleanupOnline === 'function') cleanupOnline();
+    const mulligan = document.getElementById('modal-mulligan');
+    if (mulligan && mulligan.style) mulligan.style.display = 'none';
+    showScreen('title');
+  }
+}
+
+if (typeof window !== 'undefined' && window.addEventListener) {
+  window.addEventListener('popstate', backGuardOnPopState);
+}
+
 // ===== UTILS =====
 function showScreen(id) {
   document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
   document.getElementById('screen-' + id).classList.add('active');
 
+  if (id === 'game') backGuardArm();
+  else backGuardDisarm();
   if (id === 'deck') initDeckBuild();
   if (id === 'stats') { refreshSimDeckSelects(); updateSimDeckUI(); }
 }

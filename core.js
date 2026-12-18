@@ -2910,9 +2910,9 @@ function surrenderAvailable() {
 }
 
 // 降参ボタン（下部バー、ターン終了の左）。誤タップ防止に確認を挟む。
-function surrender() {
+function surrender(skipConfirm) {
   if (!surrenderAvailable()) return false;
-  if (typeof confirm === 'function' &&
+  if (!skipConfirm && typeof confirm === 'function' &&
       !confirm('降参しますか？\nこの対戦は敗北になります。')) return false;
   if (G.onlineMode && typeof Online !== 'undefined' && Online.myRole === 'guest') {
     // Guest：Hostへ降参を送り、自分の画面は先に敗北表示にする
