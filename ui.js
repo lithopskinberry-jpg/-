@@ -1793,6 +1793,8 @@ function showScreen(id) {
 
 // ===== DECK STORAGE (storage layer - swap this function for app migration) =====
 const STORAGE_KEY = 'dcg_saved_decks';
+// スタートデッキを保存済みデッキへ用意済みか（削除後に復活させないための旗）
+const STARTER_SEEDED_KEY = 'dcg_starter_deck_seeded';
 
 function storageSaveDecks(decks) {
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(decks)); return true; }
@@ -1806,12 +1808,44 @@ function storageLoadDecks() {
   } catch(e) { return {}; }
 }
 
+// 保存済みデッキ1件の読み取り。現行形式は {cards:[id...], sigilId}、
+// 旧形式（id配列のみ）もそのまま読める。
+function savedDeckCardIds(entry) {
+  if (Array.isArray(entry)) return entry;
+  if (entry && Array.isArray(entry.cards)) return entry.cards;
+  return [];
+}
+function savedDeckSigilId(entry) {
+  return (entry && !Array.isArray(entry) && entry.sigilId) || null;
+}
+
+// 初回だけ、保存済みデッキに「スタートデッキ」を用意する（Ver. 2026.12.18m）。
+// 専用ボタンは廃止し、通常の保存済みデッキとして読み込み・編集・削除できる。
+// 同名デッキが既にある場合は上書きしない。削除しても旗が残るので復活しない。
+function ensureStarterDeckSeeded() {
+  try {
+    if (localStorage.getItem(STARTER_SEEDED_KEY)) return;
+  } catch(e) { return; }
+  const decks = storageLoadDecks();
+  if (!Object.prototype.hasOwnProperty.call(decks, STARTER_DECK.name)) {
+    decks[STARTER_DECK.name] = {
+      cards: buildStarterDeck().map(c => c.id),
+      sigilId: STARTER_DECK.sigilId,
+    };
+    if (!storageSaveDecks(decks)) return; // 保存できなければ旗は立てない
+  }
+  try { localStorage.setItem(STARTER_SEEDED_KEY, '1'); } catch(e) { /* 保存不可でも続行 */ }
+}
+
 function saveCurrentDeck() {
   const name = document.getElementById('deck-name-input').value.trim();
   if (!name) { alert('デッキ名を入力してください'); return; }
   if (playerDeck.length !== 30) { alert('30枚のデッキが必要です'); return; }
   const decks = storageLoadDecks();
-  decks[name] = playerDeck.map(c => c.id);
+  decks[name] = {
+    cards: playerDeck.map(c => c.id),
+    sigilId: selectedSigil ? selectedSigil.id : null,
+  };
   if (storageSaveDecks(decks)) {
     refreshSavedDeckSelect();
     document.getElementById('deck-name-input').value = '';
@@ -1823,13 +1857,19 @@ function loadSelectedDeck() {
   const sel = document.getElementById('saved-deck-select').value;
   if (!sel) return;
   const decks = storageLoadDecks();
-  const ids = decks[sel];
-  if (!ids) return;
+  const entry = decks[sel];
+  if (!entry) return;
   playerDeck = [];
-  ids.forEach(id => {
+  savedDeckCardIds(entry).forEach(id => {
     const card = ALL_CARDS.find(c => c.id === id);
     if (card) playerDeck.push({...card, uid: Math.random()});
   });
+  // シジルも保存されていれば合わせて切り替える（旧形式は現状維持）
+  const sigilId = savedDeckSigilId(entry);
+  if (sigilId) {
+    selectedSigil = SIGIL_LIST.find(s => s.id === sigilId) || selectedSigil;
+    renderSigilTabs();
+  }
   renderCardPool();
   renderDeckList();
   updateDeckCount();
@@ -1846,7 +1886,9 @@ function deleteSelectedDeck() {
 }
 
 function refreshSavedDeckSelect() {
+  ensureStarterDeckSeeded();
   const sel = document.getElementById('saved-deck-select');
+  if (!sel) return;
   const decks = storageLoadDecks();
   sel.innerHTML = '<option value="">── 保存済みデッキ ──</option>';
   Object.keys(decks).forEach(name => {

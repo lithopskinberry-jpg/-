@@ -4,8 +4,17 @@
 // ===== STATE =====
 let selectedSigil = null;
 let playerDeck = [];
-let filterType = 'all';
 let deckSearchQuery = ''; // デッキ構築のワード検索（画面を離れても保持）
+// デッキ構築の詳細検索（Ver. 2026.12.18m）。グループ内はOR、グループ間はAND。
+// キーワードだけは「すべて含む（AND）」にも切り替えられる。
+let deckFilter = {
+  costs: new Set(),      // 選択したコストのいずれか
+  keywords: new Set(),   // 選択したキーワード・用語
+  keywordMode: 'or',     // 'or'=いずれか / 'and'=すべて
+  types: new Set(),      // ユニット/スペル/陣地のいずれか
+  effect: 'all',         // 'all' / 'with'=効果・キーワードあり / 'vanilla'=どちらもなし
+};
+let deckFilterPanelOpen = false;
 
 let G = {}; // game state
 
@@ -19,10 +28,8 @@ function initDeckBuild() {
   updateDeckCount();
   renderSigilTabs();
 
-  refreshSavedDeckSelect();
+  refreshSavedDeckSelect(); // 初回はスタートデッキが保存済みデッキへ用意される
   document.getElementById('btn-auto-deck').onclick = autoDeck;
-  const starterBtn = document.getElementById('btn-starter-deck');
-  if (starterBtn) starterBtn.onclick = loadStarterDeck;
 
   // オンラインとAI戦でゲーム開始ボタンの動作を分岐
   const startBtn = document.getElementById('btn-start-game');
@@ -116,19 +123,133 @@ function initDeckSearch() {
   syncClear();
 }
 
+// 詳細検索で選べるキーワード・用語。用語集（ui.js KEYWORD_GLOSSARY /
+// GLOSSARY_EFFECT_TERMS）と同じ顔ぶれで、keywordフィールド分に加えて
+// 効果文中の装甲・睡眠・無効化なども拾う。
+const DECK_FILTER_KEYWORDS = ['守護', '速攻', '障壁', '必殺', 'ドレイン', '貫通',
+  '先制', '隠密', '至高', '装甲', '睡眠', '無効化', 'シジル', '墓地', '陣地',
+  'トークン', 'バフ', 'デバフ'];
+
+// カードが持つキーワード・用語の一覧（詳細検索の判定用）。
+// 用語集抽出（glossaryTermsForCard）に沿い、keywordフィールド＋効果文中の用語。
+// 「陣地」だけはタイプが陣地のカード自体も含める（探す人の意図に合わせる）。
+function cardFilterTerms(card) {
+  const terms = [];
+  const add = (t) => { if (t && !terms.includes(t)) terms.push(t); };
+  (card.keyword || '').split('・').forEach(add);
+  const effect = card.effect || '';
+  DECK_FILTER_KEYWORDS.filter(t => effect.includes(t)).forEach(add);
+  if (card.type === '陣地') add('陣地');
+  return terms;
+}
+
+// 詳細検索の条件に合うか。グループ内OR（キーワードはAND切替可）、グループ間AND。
+function cardMatchesDeckFilter(card, filter) {
+  const f = filter || deckFilter;
+  if (f.costs.size > 0 && !f.costs.has(card.cost)) return false;
+  if (f.types.size > 0 && !f.types.has(card.type)) return false;
+  if (f.keywords.size > 0) {
+    const terms = cardFilterTerms(card);
+    const hit = f.keywordMode === 'and'
+      ? [...f.keywords].every(k => terms.includes(k))
+      : [...f.keywords].some(k => terms.includes(k));
+    if (!hit) return false;
+  }
+  const hasEffect = !!(card.effect || card.keyword);
+  if (f.effect === 'with' && !hasEffect) return false;
+  if (f.effect === 'vanilla' && hasEffect) return false;
+  return true;
+}
+
+// 有効な詳細検索条件の数（トグルボタンのバッジ表示用）
+function deckFilterActiveCount() {
+  return deckFilter.costs.size + deckFilter.keywords.size + deckFilter.types.size
+    + (deckFilter.effect !== 'all' ? 1 : 0);
+}
+
+// 詳細検索の条件とワード検索をすべて消して全表示に戻す
+function clearDeckFilter() {
+  deckFilter.costs.clear();
+  deckFilter.keywords.clear();
+  deckFilter.types.clear();
+  deckFilter.keywordMode = 'or';
+  deckFilter.effect = 'all';
+  deckSearchQuery = '';
+  const input = document.getElementById('deck-search-input');
+  if (input) {
+    input.value = '';
+    const clearBtn = document.getElementById('deck-search-clear');
+    if (clearBtn) clearBtn.style.display = 'none';
+  }
+  renderFilterBar();
+  renderCardPool();
+}
+
 function renderFilterBar() {
-  // ボタン群だけ再描画する（検索入力欄を作り直すとフォーカスが外れるため）
-  const bar = document.getElementById('filter-btns') || document.getElementById('filter-bar');
-  const types = ['all', 'ユニット', 'スペル', '陣地'];
-  bar.innerHTML = '';
-  types.forEach(t => {
-    const btn = document.createElement('button');
-    btn.className = 'filter-btn' + (filterType === t ? ' active' : '');
-    btn.textContent = t === 'all' ? '全て' : t;
-    btn.onclick = () => { filterType = t; renderFilterBar(); renderCardPool(); };
-    bar.appendChild(btn);
-  });
+  // 検索入力欄は静的HTMLのまま（作り直すとフォーカスが外れるため）。
+  // ここでは詳細検索トグル・件数・パネル内のチップだけを描画する。
   initDeckSearch();
+  const toggle = document.getElementById('btn-deck-filter-toggle');
+  if (toggle) {
+    const n = deckFilterActiveCount();
+    toggle.textContent = '詳細検索' + (n > 0 ? `（${n}）` : '')
+      + (deckFilterPanelOpen ? ' ▲' : ' ▼');
+    toggle.classList.toggle('active', n > 0);
+    toggle.onclick = () => {
+      deckFilterPanelOpen = !deckFilterPanelOpen;
+      renderFilterBar();
+    };
+  }
+  const panel = document.getElementById('deck-filter-panel');
+  if (!panel) return;
+  panel.style.display = deckFilterPanelOpen ? 'block' : 'none';
+  if (!deckFilterPanelOpen) return;
+
+  const chip = (label, active, onclick) => {
+    const btn = document.createElement('button');
+    btn.className = 'filter-btn' + (active ? ' active' : '');
+    btn.textContent = label;
+    btn.onclick = onclick;
+    return btn;
+  };
+  const toggleIn = (set, value) => () => {
+    if (set.has(value)) set.delete(value); else set.add(value);
+    renderFilterBar();
+    renderCardPool();
+  };
+  const fill = (id, buttons) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.innerHTML = '';
+    buttons.forEach(b => el.appendChild(b));
+  };
+
+  // コスト（1〜10、複数選択でOR＝範囲指定の代わり）
+  fill('filter-costs', Array.from({ length: 10 }, (_, i) => i + 1)
+    .map(c => chip(String(c), deckFilter.costs.has(c), toggleIn(deckFilter.costs, c))));
+  // タイプ（複数選択でOR）
+  fill('filter-types', ['ユニット', 'スペル', '陣地']
+    .map(t => chip(t, deckFilter.types.has(t), toggleIn(deckFilter.types, t))));
+  // キーワード（複数選択。いずれか=OR / すべて=AND を切替）
+  fill('filter-keywords', DECK_FILTER_KEYWORDS
+    .map(k => chip(k, deckFilter.keywords.has(k), toggleIn(deckFilter.keywords, k))));
+  fill('filter-keyword-mode', [
+    chip('いずれか（OR）', deckFilter.keywordMode === 'or', () => {
+      deckFilter.keywordMode = 'or'; renderFilterBar(); renderCardPool();
+    }),
+    chip('すべて（AND）', deckFilter.keywordMode === 'and', () => {
+      deckFilter.keywordMode = 'and'; renderFilterBar(); renderCardPool();
+    }),
+  ]);
+  // 効果の有無
+  fill('filter-effect', [
+    ['all', 'すべて'], ['with', '効果・キーワードあり'], ['vanilla', 'バニラ'],
+  ].map(([v, label]) => chip(label, deckFilter.effect === v, () => {
+    deckFilter.effect = v; renderFilterBar(); renderCardPool();
+  })));
+
+  const clearBtn = document.getElementById('btn-deck-filter-clear');
+  if (clearBtn) clearBtn.onclick = clearDeckFilter;
 }
 
 // ===== DECK LIMIT HELPERS =====
@@ -158,9 +279,12 @@ function canAddCard(card) {
 function renderCardPool() {
   const pool = document.getElementById('card-pool');
   pool.innerHTML = '';
-  const cards = (filterType === 'all' ? ALL_CARDS : ALL_CARDS.filter(c => c.type === filterType))
+  const cards = ALL_CARDS
     .filter(c => cardMatchesSearch(c, deckSearchQuery))
+    .filter(c => cardMatchesDeckFilter(c))
     .slice().sort((a, b) => a.cost - b.cost);
+  const countEl = document.getElementById('deck-filter-count');
+  if (countEl) countEl.textContent = cards.length + '件';
   if (cards.length === 0) {
     const empty = document.createElement('div');
     empty.className = 'pool-empty';
@@ -378,16 +502,9 @@ function buildStarterDeck() {
   return expandPresetDeck(STARTER_DECK.spec);
 }
 
-// デッキ構築画面の「スタートデッキ」ボタン：30枚＋焦熱シジルを読み込む。
-// 読み込んだあとは通常の自作デッキと同じく編集・保存・オンライン対戦もできる。
-function loadStarterDeck() {
-  playerDeck = buildStarterDeck();
-  selectedSigil = SIGIL_LIST.find(s => s.id === STARTER_DECK.sigilId) || SIGIL_LIST[0];
-  renderCardPool();
-  renderDeckList();
-  updateDeckCount();
-  renderSigilTabs();
-}
+// Ver. 2026.12.18m: 専用ボタンは廃止し、初回に保存済みデッキへ
+// 「スタートデッキ」として用意する形にした（ui.js ensureStarterDeckSeeded）。
+// チュートリアル後の誘導は保存済みデッキに依らず buildStarterDeck() を使う。
 
 function buildAIDeck(difficulty, sigilId) {
   const bySigil = AI_PRESET_DECKS[difficulty];

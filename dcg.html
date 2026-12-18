@@ -1270,8 +1270,6 @@
 
   .filter-btn.active { border-color: var(--accent); color: var(--accent); background: rgba(74,158,255,0.1); }
 
-  #filter-btns { display: flex; gap: 0.4rem; flex-wrap: wrap; align-items: center; }
-
   .deck-search-wrap {
     position: relative;
     flex: 1 1 150px;
@@ -1318,6 +1316,27 @@
     font-size: 0.8rem;
     padding: 2rem 0;
   }
+
+  /* 詳細検索（Ver. 2026.12.18m）：折りたたみパネル */
+  #btn-deck-filter-toggle { white-space: nowrap; flex-shrink: 0; }
+  #deck-filter-count {
+    color: var(--text2); font-size: 0.72rem; white-space: nowrap; flex-shrink: 0;
+    align-self: center;
+  }
+  #deck-filter-panel {
+    display: none;
+    padding: 0.5rem 0.8rem 0.6rem;
+    background: var(--bg2);
+    border-bottom: 1px solid var(--border);
+  }
+  .deck-filter-group { margin-bottom: 0.45rem; }
+  .deck-filter-group:last-child { margin-bottom: 0; }
+  .deck-filter-label {
+    color: var(--text2); font-size: 0.7rem; margin-bottom: 0.25rem;
+    display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;
+  }
+  .deck-filter-chips { display: flex; gap: 0.35rem; flex-wrap: wrap; }
+  #btn-deck-filter-clear { color: var(--red); border-color: var(--red); }
 
 
   /* ========== ANIMATIONS ========== */
@@ -1541,7 +1560,7 @@
         <div class="mode-desc">はじめての方はこちら。操作しながら基本を覚えよう。</div>
       </div>
     </button>
-    <div style="text-align:center;font-size:0.7rem;color:rgba(0,0,0,0.45);">Ver. 2026.12.18l</div>
+    <div style="text-align:center;font-size:0.7rem;color:rgba(0,0,0,0.45);">Ver. 2026.12.18m</div>
   </div>
 </div>
 
@@ -1626,10 +1645,34 @@
     </div>
   </div>
   <div class="filter-bar" id="filter-bar">
-    <div id="filter-btns"></div>
     <div class="deck-search-wrap">
       <input id="deck-search-input" type="search" placeholder="🔍 カード名・効果で検索" autocomplete="off">
       <button id="deck-search-clear" type="button" aria-label="検索をクリア">×</button>
+    </div>
+    <button class="filter-btn" id="btn-deck-filter-toggle" type="button">詳細検索 ▼</button>
+    <span id="deck-filter-count"></span>
+  </div>
+  <div id="deck-filter-panel">
+    <div class="deck-filter-group">
+      <div class="deck-filter-label">コスト（複数選択可）</div>
+      <div class="deck-filter-chips" id="filter-costs"></div>
+    </div>
+    <div class="deck-filter-group">
+      <div class="deck-filter-label">タイプ（複数選択可）</div>
+      <div class="deck-filter-chips" id="filter-types"></div>
+    </div>
+    <div class="deck-filter-group">
+      <div class="deck-filter-label">キーワード・用語（複数選択可）
+        <span class="deck-filter-chips" id="filter-keyword-mode"></span>
+      </div>
+      <div class="deck-filter-chips" id="filter-keywords"></div>
+    </div>
+    <div class="deck-filter-group">
+      <div class="deck-filter-label">効果</div>
+      <div class="deck-filter-chips" id="filter-effect"></div>
+    </div>
+    <div class="deck-filter-group">
+      <button class="filter-btn" id="btn-deck-filter-clear" type="button">条件をすべてクリア</button>
     </div>
   </div>
   <div class="deck-body">
@@ -1653,7 +1696,6 @@
           <button class="btn-auto" id="btn-export-decks" style="flex:1;color:var(--gold);border-color:var(--gold)" title="保存済みデッキをテキストに出力">📤 出力</button>
           <button class="btn-auto" id="btn-import-decks" style="flex:1;color:var(--green);border-color:var(--green)" title="テキストからデッキをインポート">📥 入力</button>
         </div>
-        <button class="btn-auto" id="btn-starter-deck" style="color:var(--gold);border-color:var(--gold)" title="初心者向けの構築済みデッキ（30枚・シジルは焦熱）を読み込みます">⭐ スタートデッキ（初心者向け）</button>
         <button class="btn-auto" id="btn-auto-deck">ランダムデッキ</button>
         <div style="display:flex;align-items:center;gap:0.5rem;padding:0.2rem 0;">
           <span style="color:var(--text2);font-size:0.75rem;">難易度：</span>
