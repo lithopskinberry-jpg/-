@@ -1519,13 +1519,6 @@
 <div id="screen-title" class="screen active">
   <img class="title-bg-img" src="title.jpg" alt="タイトル" onerror="this.style.display='none'">
   <div class="mode-select-wrap">
-    <button class="mode-btn tutorial-mode" id="btn-tutorial" onclick="startTutorial()">
-      <span class="mode-icon">🌸</span>
-      <div class="mode-info">
-        <div class="mode-name">チュートリアル</div>
-        <div class="mode-desc">はじめての方はこちら。操作しながら基本を覚えよう。</div>
-      </div>
-    </button>
     <button class="mode-btn ai-mode" onclick="selectMode('ai')">
       <span class="mode-icon">🤖</span>
       <div class="mode-info">
@@ -1540,7 +1533,14 @@
         <div class="mode-desc">ルームを作成して友人と対戦しよう。</div>
       </div>
     </button>
-    <div style="text-align:center;font-size:0.7rem;color:rgba(0,0,0,0.45);">Ver. 2026.12.18c</div>
+    <button class="mode-btn tutorial-mode" id="btn-tutorial" onclick="startTutorial()">
+      <span class="mode-icon">🌸</span>
+      <div class="mode-info">
+        <div class="mode-name">チュートリアル</div>
+        <div class="mode-desc">はじめての方はこちら。操作しながら基本を覚えよう。</div>
+      </div>
+    </button>
+    <div style="text-align:center;font-size:0.7rem;color:rgba(0,0,0,0.45);">Ver. 2026.12.18d</div>
   </div>
 </div>
 
