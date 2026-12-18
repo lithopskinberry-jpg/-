@@ -457,9 +457,13 @@ function buildAIWeightedDeck(difficulty) {
 function createBoardCard(card) {
   return {
     ...card,
+    // 定義漏れ防御：atk/hp/keyword が欠けたカードでも落ちないよう補完する
+    atk: card.atk ?? 0,
+    hp: card.hp ?? 1,
+    keyword: card.keyword || '',
     uid: Math.random(),
-    currentHp: card.hp,
-    currentAtk: card.atk,
+    currentHp: card.hp ?? 1,
+    currentAtk: card.atk ?? 0,
     sleeping: true, // summoning sickness
     sleepSkipEot: 0, // バンシー等の長期睡眠：持ち主ターン終了時の解除をスキップする回数
     sleepAttacked: false, // hasAttacked が睡眠効果で付いたものか（オーラ起床時に解除してよいか）
@@ -1585,6 +1589,10 @@ function makeBouncedHandCard(unit) {
         keyword:unit.keyword || ''};
     }
     base = {...base, type:'ユニット', trigger:'', effect:'', aiRole:''};
+    // 定義漏れ防御：トークン定義に欠けた値は盤面ユニットの素の値で補う
+    if (base.atk === undefined) base.atk = unit.atk ?? 0;
+    if (base.hp === undefined) base.hp = unit.hp ?? 1;
+    if (base.keyword === undefined) base.keyword = unit.keyword || '';
     delete base.effects;
   }
   if (base.cost === undefined && typeof TOKEN_COSTS !== 'undefined') {
