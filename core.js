@@ -385,9 +385,19 @@ function updateDeckCount() {
   document.getElementById('btn-start-game').disabled = n !== 30;
 }
 
+// Fisher-Yatesシャッフル（sort(() => Math.random() - 0.5) は分布が偏るため使わない）
+// 配列をその場でシャッフルして返す
+function shuffleArray(arr) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
 function autoDeck() {
   playerDeck = [];
-  const shuffled = [...ALL_CARDS].sort(() => Math.random() - 0.5);
+  const shuffled = shuffleArray([...ALL_CARDS]);
   for (const card of shuffled) {
     if (playerDeck.length >= 30) break;
     if (canAddCard(card)) {
@@ -406,7 +416,7 @@ function autoDeck() {
 
 // ===== GAME =====
 function makeDeck(cards) {
-  return [...cards].map(c => ({...c, uid: Math.random()})).sort(() => Math.random() - 0.5);
+  return shuffleArray([...cards].map(c => ({...c, uid: Math.random()})));
 }
 
 // AI用プリセットデッキ（12j）。難易度×シジルごとに構築済みデッキを用意し、
@@ -512,7 +522,7 @@ function buildAIDeck(difficulty, sigilId) {
   if (specs && specs.length > 0) {
     const spec = specs[Math.floor(Math.random() * specs.length)];
     const deck = expandPresetDeck(spec);
-    if (deck.length === 30) return deck.sort(() => Math.random() - 0.5);
+    if (deck.length === 30) return shuffleArray(deck);
   }
   // プリセットがない組み合わせは従来の重み付け生成にフォールバックする
   return buildAIWeightedDeck(difficulty);
@@ -568,7 +578,7 @@ function buildAIWeightedDeck(difficulty) {
     }
   }
   // 重み付け順に選ぶため、山札の順番は必ずシャッフルする
-  return deck.slice(0, 30).sort(() => Math.random() - 0.5);
+  return shuffleArray(deck.slice(0, 30));
 }
 
 function createBoardCard(card) {
@@ -807,10 +817,7 @@ function doMulligan() {
     returned.push(G.player.hand.splice(i, 1)[0]);
   });
   returned.forEach(c => G.player.deck.push(c));
-  for (let i = G.player.deck.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [G.player.deck[i], G.player.deck[j]] = [G.player.deck[j], G.player.deck[i]];
-  }
+  shuffleArray(G.player.deck);
 
   G.mulliganRemain -= returned.length;
   G.mulliganSelected.clear();
@@ -1524,10 +1531,7 @@ function searchCandidates(pl, effect) {
   return pl.deck.filter(c => searchFilterMatch(c, effect.filter));
 }
 function shuffleDeck(pl) {
-  for (let i = pl.deck.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [pl.deck[i], pl.deck[j]] = [pl.deck[j], pl.deck[i]];
-  }
+  shuffleArray(pl.deck);
 }
 // サーチ解決の共通処理：デッキから1枚抜いて手札へ、残りをシャッフル。
 // ログにカード名は出さない（オンラインで相手にサーチ内容が見えないようにする）
