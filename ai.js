@@ -40,7 +40,7 @@ function aiAct() {
 
   if (playable.length > 0) {
     // Easy AI：相手フィールドにアラクネがいるとき、HP2以下のユニットは召喚しない
-    const playerHasArakne = player.field.some(c => c.aiRole === 'trap' && c.effect !== '【無効化済み】');
+    const playerHasArakne = player.field.some(c => c.aiRole === 'trap' && !isEffectNullified(c));
 
     // 実際に使えるカード（スペルはターゲットが存在するもの・今ターンスキップ済みを除く）を先頭から探す
     const skipSet = G.aiSkipCards || new Set();
@@ -250,7 +250,7 @@ function aiChooseWave(ai, player, waveCard, difficulty) {
   if (field.length === 0) return null;
   const hasBarrier = (u) => u.keyword?.includes('障壁') && !u.shieldBroken;
   const hasDeathrattle = (u) => u.trigger && u.trigger.includes('死亡時') &&
-    u.effect !== '【無効化済み】';
+    !isEffectNullified(u);
   // 場のカード1枚を破壊する損得（正ならAIに得）
   const destroyScore = (c) => {
     const isEnemy = player.field.includes(c);
@@ -396,7 +396,7 @@ function getDeclaredAITarget(card, ai, player, difficulty) {
         let l = aiUnitValue(u, ai) * (burns ? 0.9 : 0.45) + u.cost * 0.4;
         if (!burns && u.trigger && u.trigger.includes('登場時')) l -= 2.0 + u.cost * 0.3;
         if (!burns && u.currentHp <= Math.max(1, Math.floor(u.hp / 2)) && u.cost >= 4) l -= 1.5;
-        if (!burns && (u.sleeping || u.effect === '【無効化済み】')) l -= 1.0;
+        if (!burns && (u.sleeping || isEffectNullified(u))) l -= 1.0;
         loss += Math.max(0, l);
       });
       loss += allyUnits.filter(hasBarrier).length * 1.0; // 自分の障壁剥離
@@ -448,7 +448,7 @@ function getDeclaredAITarget(card, ai, player, difficulty) {
         let s = 0;
         if (u.trigger && u.trigger.includes('登場時')) s += 3.0 + u.cost * 0.5;
         if (u.currentHp <= Math.max(1, Math.floor(u.hp / 2)) && u.cost >= 4) s += 3.0;
-        if (u.sleeping || u.effect === '【無効化済み】') s += 2.0;
+        if (u.sleeping || isEffectNullified(u)) s += 2.0;
         if (isTokenCard(u)) s -= 2.0;
         if (ai.hand.length >= 6) s -= 2.0; // 戻すと手札を圧迫する
         return s;
@@ -601,6 +601,43 @@ function getDeclaredBattlecryTarget(card, ai, player, difficulty) {
     const worthwhile = score(best) >= 7.5 || best.cost >= 5 ||
       (best.trigger && best.trigger.includes('死亡時'));
     return worthwhile ? {type: 'unit', card: best} : null;
+  }
+  if (policy === 'effectNullifyEasy' || policy === 'effectNullify') {
+    // c134ナアマ：効果のみ無効化。死亡時・オーラ・継続・テキスト効果持ちを優先。
+    // 既に効果／完全無効化済みの敵は空振りなので対象にしない。
+    if (enemyUnits.length === 0) return null;
+    const hasOngoingEffect = (u) => !isEffectNullified(u) && (
+      (u.trigger && u.trigger.includes('死亡時')) ||
+      getCardEffects(u).some(e => ['aura','sot','oppSot','eot','oppEot','oppSummon',
+        'allyEnter','spell','oppSpell','heal','damaged','unitDamaged','attack','hpZero','counter']
+        .includes(e.trigger)) ||
+      u.aiRole === 'sigilSynergy' || u.aiRole === 'trap' ||
+      u.aiRole === 'healSynergy' || u.aiRole === 'spellSynergy');
+    const holders = enemyUnits.filter(hasOngoingEffect);
+    if (holders.length === 0) {
+      // 空振りしかいない：障壁持ちがいれば剥がす価値はあるので最高ATKの障壁持ちへ。
+      // それもなければ対象なしで本体として出す（やさしいも同じ）
+      const shielded = enemyUnits
+        .filter(u => u.keyword?.includes('障壁') && !u.shieldBroken)
+        .sort((a, b) => b.currentAtk - a.currentAtk)[0];
+      return shielded ? {type: 'unit', card: shielded} : null;
+    }
+    if (policy === 'effectNullifyEasy') {
+      // やさしい：効果持ちの中で最も弱い敵を素直に選ぶ（障壁に吸われることもある）
+      const t = [...holders].sort((a, b) => a.currentHp - b.currentHp)[0];
+      return {type: 'unit', card: t};
+    }
+    // ふつう/つよい：障壁持ちは剥がすだけなので避け、効果の価値が高い敵を優先
+    const score = (u) => aiUnitValue(u, player) + u.cost * 0.8
+      + (u.trigger && u.trigger.includes('死亡時') ? 2.5 : 0)
+      + (u.aiRole === 'sigilSynergy' ? 3.0 : 0)
+      + (getCardEffects(u, 'aura').some(e => e.kind === 'sleepImmunity') ? 2.5 : 0);
+    const pool = holders.filter(u => !(u.keyword?.includes('障壁') && !u.shieldBroken));
+    const best = [...pool].sort((a, b) => score(b) - score(a))[0];
+    if (best) return {type: 'unit', card: best};
+    // 効果持ちが障壁持ちだけなら、剥がすために最高ATKの障壁持ちへ
+    const t = [...holders].sort((a, b) => b.currentAtk - a.currentAtk)[0];
+    return {type: 'unit', card: t};
   }
   let t = null;
   if (policy === 'weakestEnemyOrFace') {
@@ -910,7 +947,7 @@ function aiCardValue(card, ai, player) {
   } else {
     // 場に育つユニットがいるなら、育成材料を優先して出す
     const growers = ai.field.filter(c => c.type === 'ユニット' &&
-      c.effect !== '【無効化済み】' &&
+      !isEffectNullified(c) &&
       getCardEffects(c, 'allyEnter').some(e => e.kind === 'growOnCost')).length;
     if (growers > 0) val += enablerCount(card) * 2 * growers;
   }
@@ -922,7 +959,7 @@ function aiCardValue(card, ai, player) {
 function aiNormalPickCard(ai, player) {
   const fieldFull = ai.field.length >= 5;
   const skipSetA = G.aiSkipCards || new Set();
-  const playerHasArakne = player.field.some(c => c.aiRole === 'trap' && c.effect !== '【無効化済み】');
+  const playerHasArakne = player.field.some(c => c.aiRole === 'trap' && !isEffectNullified(c));
 
   // Normal AI アラクネ対応：除去札を最優先で探す
   if (playerHasArakne) {
@@ -1177,22 +1214,22 @@ function aiUnitValue(unit, ownerPl) {
   if (kw.includes('貫通')) val += 0.8;
   val += unitArmor(unit) * 1.2; // 装甲は被ダメージ軽減分だけ価値がある
   // 2以下無効（オルトロス）／ダメージ上限（ケルベロス）は壁として硬い
-  if (unit.effect !== '【無効化済み】' &&
+  if (!isEffectNullified(unit) &&
       getCardEffects(unit, 'aura').some(e => e.kind === 'damageImmuneBelow')) val += 1.8;
-  if (unit.effect !== '【無効化済み】' &&
+  if (!isEffectNullified(unit) &&
       getCardEffects(unit, 'aura').some(e => e.kind === 'damageCap')) val += 1.5;
   // 睡眠無効オーラ源は味方全員の即攻撃を支えるので除去優先度が高い
-  if (unit.effect !== '【無効化済み】' &&
+  if (!isEffectNullified(unit) &&
       getCardEffects(unit, 'aura').some(e => e.kind === 'sleepImmunity')) val += 2.5;
   // 育つユニット（ティターニア）は放置すると育つので除去優先度が高い
-  if (unit.effect !== '【無効化済み】' &&
+  if (!isEffectNullified(unit) &&
       getCardEffects(unit, 'allyEnter').some(e => e.kind === 'growOnCost')) val += 2.0;
   // 死亡時にカードを手札に加えるユニットは倒しても得をしにくい
-  if (unit.effect !== '【無効化済み】' &&
+  if (!isEffectNullified(unit) &&
       getCardEffects(unit, 'deathrattle').some(e => e.kind === 'addCardToHand')) val += 1.5;
-  if (unit.aiRole === 'healSynergy') val += 2.5;
-  if (unit.aiRole === 'spellSynergy') val += 2.0;
-  if (unit.aiRole === 'trap') val += 2.0;
+  if (!isEffectNullified(unit) && unit.aiRole === 'healSynergy') val += 2.5;
+  if (!isEffectNullified(unit) && unit.aiRole === 'spellSynergy') val += 2.0;
+  if (!isEffectNullified(unit) && unit.aiRole === 'trap') val += 2.0;
   return val;
 }
 
@@ -1383,7 +1420,7 @@ function aiHardChooseAttack(ai, player) {
 // Hard のカード選択：Normalの価値評価に状況補正を足す
 function aiHardPickCard(ai, player) {
   // アラクネ対応はNormalの判断が十分賢いので流用する
-  const playerHasArakne = player.field.some(c => c.aiRole === 'trap' && c.effect !== '【無効化済み】');
+  const playerHasArakne = player.field.some(c => c.aiRole === 'trap' && !isEffectNullified(c));
   if (playerHasArakne) return aiNormalPickCard(ai, player);
 
   const fieldFull = ai.field.length >= 5;
@@ -1549,7 +1586,7 @@ function aiChooseSigilUse(ai, player, difficulty) {
   // 召喚：盤面が不利・空いているとき。育つユニット（ティターニア）が
   // いればフェアリーで育つ分だけ優先する
   if (ai.field.length < 5) {
-    const growers = allyUnits.filter(c => c.effect !== '【無効化済み】' &&
+    const growers = allyUnits.filter(c => !isEffectNullified(c) &&
       getCardEffects(c, 'allyEnter').some(e => e.kind === 'growOnCost')).length;
     add('mid', (allyUnits.length < enemyUnits.length ? 4.5 : 3) + growers * 2, null);
   }

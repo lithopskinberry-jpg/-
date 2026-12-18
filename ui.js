@@ -1549,6 +1549,7 @@ function showCardDetail(card, pl) {
   const parts = [];
   if (card.trigger && !(card.effect || '').includes('\n')) parts.push(`◆${card.trigger}`);
   if (card.effect) parts.push(card.effect);
+  if (card.effectNullified && card.effect !== '【無効化済み】') parts.push('【効果無効化済み】');
   document.getElementById('cdt-effect').textContent = parts.join('　');
   renderKeywordGlossary(document.getElementById('cdt-glossary'), card);
 }
@@ -1564,6 +1565,7 @@ function addTooltip(el, card) {
   if (typeof unitArmor === 'function' && unitArmor(card) > 0) parts.push(`装甲:${unitArmor(card)}`);
   if (card.trigger && !(card.effect || '').includes('\n')) parts.push(`◆${card.trigger}`);
   if (card.effect) parts.push(card.effect);
+  if (card.effectNullified && card.effect !== '【無効化済み】') parts.push('【効果無効化済み】');
   glossaryLinesForCard(card).forEach(line => parts.push(line));
   if (parts.length === 0) return;
 

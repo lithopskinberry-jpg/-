@@ -132,6 +132,7 @@ const ALL_CARDS = [
   {id:'c131', cost:4, name:'ウンディーネ', type:'ユニット', atk:2, hp:3, keyword:'ドレイン', trigger:'登場時', effect:'水精の清め1枚を手札に加える', aiRole:'', effects:[{trigger:'battlecry',kind:'addCardToHand',cardId:'c4',log:'ウンディーネ登場時：「水精の清め」を手札に加えた',logClass:'important'}]},
   {id:'c132', cost:4, name:'ノーム', type:'ユニット', atk:1, hp:4, keyword:'守護', trigger:'登場時', effect:'土精の足枷1枚を手札に加える', aiRole:'', effects:[{trigger:'battlecry',kind:'addCardToHand',cardId:'c5',log:'ノーム登場時：「土精の足枷」を手札に加えた',logClass:'important'}]},
   {id:'c133', cost:4, name:'シルフ', type:'ユニット', atk:3, hp:2, keyword:'隠密', trigger:'登場時', effect:'風精の追い風1枚を手札に加える', aiRole:'', effects:[{trigger:'battlecry',kind:'addCardToHand',cardId:'c69',log:'シルフ登場時：「風精の追い風」を手札に加えた',logClass:'important'}]},
+  {id:'c134', cost:4, name:'ナアマ', type:'ユニット', atk:2, hp:3, keyword:'', trigger:'登場時', effect:'敵ユニット1体の効果を無効化する（キーワード以外）', aiRole:'', effects:[{trigger:'battlecry',kind:'nullify',effectOnly:true,target:{side:'enemy',zone:'unit',select:'choose',count:1,skipIfNoCandidate:true},ai:{easy:'effectNullifyEasy',normal:'effectNullify'},log:'ナアマ登場時：「{target}」の効果を無効化',logClass:'damage'}]},
 ];
 
 // トークンコスト（将来バウンスで手札に戻したときの出し直しコスト）。

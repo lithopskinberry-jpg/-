@@ -468,6 +468,7 @@ function createBoardCard(card) {
     shieldBroken: false, // for 障壁
     armor: 0, // 付与された装甲（場を離れると消える。手札の状態は持ち越さない）
     keywordNullified: false, // キーワード無効化済み（元からの装甲も消える。再登場でリセット）
+    effectNullified: false, // 効果のみ無効化済み（キーワード・装甲は残る。再登場でリセット）
   };
 }
 
@@ -901,6 +902,12 @@ function startTurn() {
 }
 
 
+// 効果が無効化されているか（完全無効化【無効化済み】／効果のみ無効化 effectNullified）。
+// キーワード・装甲の判定では使わない（効果のみ無効化では残るため）。
+function isEffectNullified(card) {
+  return !!card && (card.effect === '【無効化済み】' || !!card.effectNullified);
+}
+
 // ===== AURA HELPERS =====
 // Returns aura bonus {atk, hp, penetrate} from shrines for a player's units
 function getAuraBonus(pl) {
@@ -908,7 +915,7 @@ function getAuraBonus(pl) {
   // オーラ宣言（trigger:'aura'）を読む。stack:true は枚数分重複、それ以外は1枚分のみ
   const seen = new Set();
   pl.field.forEach(c => {
-    if (c.effect === '【無効化済み】') return;
+    if (isEffectNullified(c)) return;
     getCardEffects(c, 'aura').forEach(e => {
       if (e.scope === 'both') return; // 両者対象（コスト半減）は isManaAuraActive 側
       if (!e.stack) {
@@ -927,7 +934,7 @@ function getAuraBonus(pl) {
 function playerDamageReduction(pl) {
   if (!pl || !pl.field) return 0;
   return pl.field.reduce((sum, c) => {
-    if (c.effect === '【無効化済み】') return sum;
+    if (isEffectNullified(c)) return sum;
     return sum + getCardEffects(c, 'aura')
       .filter(e => e.kind === 'damageReduction')
       .reduce((s, e) => s + (e.amount || 0), 0);
@@ -940,7 +947,7 @@ function reducedPlayerDamage(pl, amount) {
 
 // ユニットが1回に受けるダメージの上限（ケルベロス等。無効化済みは上限なし）
 function unitDamageCap(unit) {
-  if (!unit || unit.effect === '【無効化済み】') return Infinity;
+  if (!unit || isEffectNullified(unit)) return Infinity;
   const caps = getCardEffects(unit, 'aura')
     .filter(e => e.kind === 'damageCap')
     .map(e => e.amount);
@@ -950,7 +957,7 @@ function unitDamageCap(unit) {
 // ダメージを受けない。無効化済みは0。判定は入ってくるダメージ量で行う）
 // 複数ある場合は最も大きい値を採用する。
 function unitDamageImmuneBelow(unit) {
-  if (!unit || unit.effect === '【無効化済み】') return 0;
+  if (!unit || isEffectNullified(unit)) return 0;
   const amounts = getCardEffects(unit, 'aura')
     .filter(e => e.kind === 'damageImmuneBelow')
     .map(e => e.amount || 0);
@@ -986,7 +993,7 @@ function cappedUnitDamage(unit, amount) {
 function hasSleepImmunity(pl) {
   if (!pl || !pl.field) return false;
   return pl.field.some(c => c.type === 'ユニット' &&
-    c.effect !== '【無効化済み】' &&
+    !isEffectNullified(c) &&
     getCardEffects(c, 'aura').some(e => e.kind === 'sleepImmunity'));
 }
 // ユニットが睡眠無効オーラ下にあるか（持ち主の場で判定）
@@ -1016,7 +1023,7 @@ function wakeAlliesUnderSleepImmunity(pl) {
 function isManaAuraActive() {
   // scope:'both' の manaHalf オーラがどちらかの場にあれば有効（重複なし）
   return [G.player, G.enemy].some(pl => pl.field.some(c =>
-    c.effect !== '【無効化済み】' &&
+    !isEffectNullified(c) &&
     getCardEffects(c, 'aura').some(e => e.manaHalf)));
 }
 
@@ -1678,7 +1685,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
         // 育つユニット（c121ティターニア）：味方場入り時に自身へ永続バフ。
         // 発火条件（設定コスト等）は allyEnter リスナー側で判定済み。
         if (source && source.type === 'ユニット' && pl.field.includes(source) &&
-            source.effect !== '【無効化済み】') {
+            !isEffectNullified(source)) {
           source.currentAtk += effect.atk || 0;
           source.currentHp += effect.hp || 0;
           source.hp += effect.hp || 0; // バフは最大HPも増やす（既存慣行）
@@ -2108,10 +2115,12 @@ function applyDeclaredEffect(pl, source, effect, target) {
         break;
       }
       case 'nullify': {
-        // c73リリス full:true（完全無効化）/ c97サキュバス（キーワードのみ）
+        // c73リリス full:true（完全無効化）/ c97サキュバス（キーワードのみ）/
+        // c134ナアマ effectOnly:true（効果のみ。キーワード・装甲は残る）
         if (tgt && tgt.type === 'unit') {
           if (checkShield(tgt.card)) { logSuppressed = true; break; }
           if (effect.full) applyNullify(tgt.card);
+          else if (effect.effectOnly) applyEffectNullify(tgt.card);
           // キーワードのみ無効化：付与装甲に加え、元からの装甲も消える
           else { tgt.card.keyword = ''; tgt.card.armor = 0; tgt.card.keywordNullified = true; }
         }
@@ -2443,6 +2452,7 @@ function clearTargetPrompt() {
 function applyCounterIfAny(pl, card) {
   const oppPl = pl === G.player ? G.enemy : G.player;
   const idx = oppPl.field.findIndex(c => {
+    if (isEffectNullified(c)) return false;
     const counter = getCardEffects(c, 'counter')[0];
     return counter && counter.types.includes(card.type) && effectiveCost(card) <= counter.maxCost;
   });
@@ -2868,7 +2878,7 @@ function dealDamageToUnit(unit, amount, options) {
 const _deathrattleStack = [];
 function triggerDeathrattle(unit, pl) {
   const opp = pl === G.player ? G.enemy : G.player;
-  if (!unit.trigger) return;
+  if (!unit.trigger || isEffectNullified(unit)) return;
   if (unit.trigger.includes('死亡時')) {
     _deathrattleStack.push({ unit, pl, slot: unit._slot, replacementUsed: false });
     try {
@@ -3724,7 +3734,7 @@ function currentSigilId() {
 // フォルトゥナ c111：場にいる数だけシジル使用時に複製発動する
 function fortunaCount(pl) {
   return (pl.field || []).filter(c =>
-    c.aiRole === 'sigilSynergy' && c.type === 'ユニット' && c.effect !== '【無効化済み】').length;
+    c.aiRole === 'sigilSynergy' && c.type === 'ユニット' && !isEffectNullified(c)).length;
 }
 
 function useSigil() {

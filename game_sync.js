@@ -88,6 +88,7 @@ function serializeState(G) {
       shieldBroken: !!c.shieldBroken,
       armor: c.armor || 0, // 付与された装甲（両画面で一致させる）
       keywordNullified: !!c.keywordNullified, // キーワード無効化済み（元装甲も消えた状態を両画面で一致させる）
+      effectNullified: !!c.effectNullified, // 効果のみ無効化済み（キーワード・装甲は残る状態を両画面で一致させる）
       // 黄泉返りの帰還スケジュール：元の持ち主（Host座標のplayer/enemy）
       discountApplied: !!c._discountApplied, // シジル割引の二重付与防止
       reviveReturnOwner: c._reviveOwner

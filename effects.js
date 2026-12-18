@@ -26,7 +26,7 @@ function onCardEnterField(pl, bc) {
   // 登場時効果が発動しない入り方（黄泉返り・奪取・オンライン復元）でも働くよう、
   // 二重付与防止フラグで管理する（復元時はシリアライズされたフラグで判定）。
   const discount = getSigilDiscountAmount(bc);
-  if (discount > 0 && !bc._discountApplied && bc.effect !== '【無効化済み】') {
+  if (discount > 0 && !bc._discountApplied && !isEffectNullified(bc)) {
     pl.sigilDiscount = (pl.sigilDiscount || 0) + discount;
     bc._discountApplied = true;
   }
@@ -45,7 +45,7 @@ function onCardEnterField(pl, bc) {
     if (!Array.isArray(pl[listName])) pl[listName] = []; // 旧形式のプレイヤーオブジェクト対策
     pl[listName].push({ uid, fn: (arg) => {
       const self = pl.field.find(c => c.uid === uid);
-      if (!self || self.effect === '【無効化済み】') return;
+      if (!self || isEffectNullified(self)) return;
       // 攻撃時・ユニット被ダメ時は「自分自身」が対象のときだけ発動
       if ((effect.trigger === 'attack' || effect.trigger === 'unitDamaged') &&
           (!arg || arg.uid !== uid)) return;
@@ -69,7 +69,7 @@ function onCardEnterField(pl, bc) {
   getCardEffects(bc, 'hpZero').forEach(effect => {
     pl.hpZeroListeners.push({ uid, fn: () => {
       const idx = pl.field.findIndex(c => c.uid === uid);
-      if (idx < 0) return false;
+      if (idx < 0 || isEffectNullified(pl.field[idx])) return false;
       pl.hp = effect.amount;
       const consumed = pl.field.splice(idx, 1)[0];
       onCardLeaveField(pl, uid);
@@ -103,18 +103,36 @@ function getSigilDiscountAmount(card) {
 // 今後このような即時加算型の永続効果を追加した場合は、このswitch内に解除処理を書く。
 function applyNullify(unit) {
   const ownerPl = G.player.field.includes(unit) ? G.player : G.enemy;
-  // 「場にある限り有効」な状態変数の解除（宣言から読む）
+  // 「場にある限り有効」な状態変数の解除（宣言から読む）。
+  // 既に効果無効化済みなら割引は解除済みなので二重に引かない
   const discount = getSigilDiscountAmount(unit);
-  if (discount > 0) {
+  if (discount > 0 && !isEffectNullified(unit)) {
     ownerPl.sigilDiscount = Math.max(0, (ownerPl.sigilDiscount || 0) - discount);
     addLog(`${unit.name}の効果が無効化：シジルコストが元に戻った`, 'damage');
   }
   // 無効化フラグを立てる（リスナー系はfn内のチェックで自動停止する）
   unit.keyword = '';
   unit.armor = 0; // 付与された装甲も消える
+  unit.keywordNullified = true;
+  unit.effectNullified = true;
   unit.trigger = '';
   unit.effect  = '【無効化済み】';
   unit.aiRole  = '';
+}
+
+// 効果のみ無効化（c134ナアマ）：死亡時・オーラ・継続トリガー・テキスト効果
+// （ケルベロス上限／オルトロス2以下無効／シジル割引・複製等）は消えるが、
+// キーワードと装甲（元・付与とも）は残る。既に得たバフ・追加済みシジルも残る。
+// リスナーはfn内の isEffectNullified チェックで自動停止する。
+function applyEffectNullify(unit) {
+  if (!unit || unit.effect === '【無効化済み】') return; // 完全無効化済みには重ねない
+  const ownerPl = G.player.field.includes(unit) ? G.player : G.enemy;
+  const discount = getSigilDiscountAmount(unit);
+  if (discount > 0 && !unit.effectNullified) {
+    ownerPl.sigilDiscount = Math.max(0, (ownerPl.sigilDiscount || 0) - discount);
+    addLog(`${unit.name}の効果が無効化：シジルコストが元に戻った`, 'damage');
+  }
+  unit.effectNullified = true;
 }
 
 // カードがフィールドから離れたとき、そのuidのリスナーをすべて解除する
@@ -123,7 +141,7 @@ function onCardLeaveField(pl, uid) {
   // 無効化済みの場合は applyNullify で解除済みなので二重に引かない
   const leaving = pl.field.find(c => c.uid === uid);
   const leavingDiscount = leaving ? getSigilDiscountAmount(leaving) : 0;
-  if (leaving && leavingDiscount > 0 && leaving.effect !== '【無効化済み】') {
+  if (leaving && leavingDiscount > 0 && !isEffectNullified(leaving)) {
     pl.sigilDiscount = Math.max(0, (pl.sigilDiscount || 0) - leavingDiscount);
     leaving._discountApplied = false; // 奪取先で再付与できるようにする
     addLog(`${leaving.name}が場を離れた：シジルコストが元に戻った`, 'damage');
