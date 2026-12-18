@@ -21,6 +21,8 @@ function initDeckBuild() {
 
   refreshSavedDeckSelect();
   document.getElementById('btn-auto-deck').onclick = autoDeck;
+  const starterBtn = document.getElementById('btn-starter-deck');
+  if (starterBtn) starterBtn.onclick = loadStarterDeck;
 
   // オンラインとAI戦でゲーム開始ボタンの動作を分岐
   const startBtn = document.getElementById('btn-start-game');
@@ -359,6 +361,32 @@ function expandPresetDeck(spec) {
     for (let i = 0; i < count; i++) deck.push({...card, uid: Math.random()});
   }
   return deck;
+}
+
+// 初心者向けスタートデッキ（Ver. 2026.12.18g）。ビートダウン寄りで、
+// 先制・守護・障壁・速攻・ドレイン・装甲・至高・貫通など基本キーワードに
+// ひととおり触れられる構成。シジルは焦熱固定で、ケイオスマジック×2と
+// 天魔の魔女でシジルまわりの特別感も味わえる。表記はAIプリセットと同じ。
+const STARTER_DECK = {
+  name: 'スタートデッキ',
+  sigilId: 'burn', // 焦熱
+  spec: 'c1*2 c63*2 c2 c6*2 c8 c9 c10*2 c117 c13*2 c14 c17 c18 c75*2 c19'
+    + ' c25 c27 c31 c33 c35 c36 c38 c43 c100 c56',
+};
+
+function buildStarterDeck() {
+  return expandPresetDeck(STARTER_DECK.spec);
+}
+
+// デッキ構築画面の「スタートデッキ」ボタン：30枚＋焦熱シジルを読み込む。
+// 読み込んだあとは通常の自作デッキと同じく編集・保存・オンライン対戦もできる。
+function loadStarterDeck() {
+  playerDeck = buildStarterDeck();
+  selectedSigil = SIGIL_LIST.find(s => s.id === STARTER_DECK.sigilId) || SIGIL_LIST[0];
+  renderCardPool();
+  renderDeckList();
+  updateDeckCount();
+  renderSigilTabs();
 }
 
 function buildAIDeck(difficulty, sigilId) {

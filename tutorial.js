@@ -277,15 +277,15 @@ function tutorialEnemyTurn() {
   }, 800);
 }
 
-// ===== 終了後の誘導：プリセットデッキで「やさしい」AI戦 =====
+// ===== 終了後の誘導：スタートデッキで「やさしい」AI戦 =====
 function startEasyPresetGame() {
   TutorialState.active = false;
   if (G) G.tutorial = false;
   tutorialHideGuide();
   const overlay = document.getElementById('game-overlay');
   if (overlay && overlay.classList) overlay.classList.remove('active');
-  // やさしい用プリセット（重い構築）を自分のデッキにし、シジルは焦熱固定
-  playerDeck = expandPresetDeck(AI_PRESET_DECKS.easy.any[0]);
+  // 初心者向けスタートデッキを自分のデッキにし、シジルは焦熱固定
+  playerDeck = buildStarterDeck();
   selectedSigil = SIGIL_LIST.find(s => s.id === 'burn') || SIGIL_LIST[0];
   const easyRadio = document.querySelector
     ? document.querySelector('input[name="ai-difficulty"][value="easy"]') : null;
