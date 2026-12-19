@@ -490,7 +490,7 @@ function getDeclaredAITarget(card, ai, player, difficulty) {
       return null;
     }
     case 'unitOrShrineBounceEasyOrNull': {
-      // c142霞の空中牢獄（やさしい）：最高ATKの敵ユニット、なければ敵陣地
+      // c142蜃気楼の都（やさしい）：最高ATKの敵ユニット、なければ敵陣地
       const t = enemyUnits
         .filter(u => !(u.keyword?.includes('障壁') && !u.shieldBroken))
         .sort((a, b) => b.currentAtk - a.currentAtk)[0]
@@ -498,7 +498,7 @@ function getDeclaredAITarget(card, ai, player, difficulty) {
       return t ? {type: 'unit', card: t} : null;
     }
     case 'unitOrShrineBounceOrNull': {
-      // c142霞の空中牢獄：風袋の開放の評価に敵陣地の価値を加えて選ぶ
+      // c142蜃気楼の都：風袋の開放の評価に敵陣地の価値を加えて選ぶ
       const unitTarget = getDeclaredAITarget(
         {...card, effects: [{...effect, ai: {normal: 'bounceSpellOrNull'}}]},
         ai, player, difficulty);
