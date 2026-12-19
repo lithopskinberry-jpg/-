@@ -19,8 +19,14 @@ const LISTENER_TRIGGERS = {
   attack: 'attackListeners',       // 自ユニット攻撃時（引数: 攻撃者）
 };
 
-function onCardEnterField(pl, bc) {
+function onCardEnterField(pl, bc, opts) {
   const uid = bc.uid;
+  // 条件キーワード（ヴリコラカス）：場に出た時点の墓地枚数で一度だけ判定。
+  // 奪取・オンライン復元（opts.skipConditionalKeywords）では再判定しない
+  if (!(opts && opts.skipConditionalKeywords) &&
+      typeof applyConditionalKeywordsOnEnter === 'function') {
+    applyConditionalKeywordsOnEnter(pl, bc);
+  }
 
   // シジルコスト割引（天魔の魔女）：在場効果として場入り時に付与する。
   // 登場時効果が発動しない入り方（黄泉返り・奪取・オンライン復元）でも働くよう、
@@ -113,6 +119,7 @@ function applyNullify(unit) {
   // 無効化フラグを立てる（リスナー系はfn内のチェックで自動停止する）
   unit.keyword = '';
   unit.armor = 0; // 付与された装甲も消える
+  unit._condKwApplied = false; // 条件キーワードも消える（再付与されない）
   unit.keywordNullified = true;
   unit.effectNullified = true;
   unit.trigger = '';
@@ -133,6 +140,7 @@ function applyEffectNullify(unit) {
     addLog(`${unit.name}の効果が無効化：シジルコストが元に戻った`, 'damage');
   }
   unit.effectNullified = true;
+  // 場入り時に付与済みの条件キーワードは、既に得たキーワードとして残る
 }
 
 // カードがフィールドから離れたとき、そのuidのリスナーをすべて解除する

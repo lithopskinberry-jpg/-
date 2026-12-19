@@ -91,6 +91,8 @@ function serializeState(G) {
       armor: c.armor || 0, // 付与された装甲（両画面で一致させる）
       keywordNullified: !!c.keywordNullified, // キーワード無効化済み（元装甲も消えた状態を両画面で一致させる）
       effectNullified: !!c.effectNullified, // 効果のみ無効化済み（キーワード・装甲は残る状態を両画面で一致させる）
+      condKwApplied: !!c._condKwApplied, // 条件キーワード（ヴリコラカス）付与済み状態
+      condKwChecked: !!c._condKwChecked, // 条件キーワード判定済み（復元時に再判定しない）
       // 黄泉返りの帰還スケジュール：元の持ち主（Host座標のplayer/enemy）
       discountApplied: !!c._discountApplied, // シジル割引の二重付与防止
       reviveReturnOwner: c._reviveOwner
@@ -146,6 +148,8 @@ function deserializeState(snap) {
     const card = { ...c };
     if (Number.isInteger(card.slot)) card._slot = card.slot;
     if (card.discountApplied) card._discountApplied = true;
+    if (card.condKwApplied) card._condKwApplied = true;
+    if (card.condKwChecked) card._condKwChecked = true;
     const isTok = card.isToken || (typeof card.id === 'string' && card.id.startsWith('tok_'));
     if (isTok && !card.cost) {
       if (typeof TOKEN_COSTS !== 'undefined' && TOKEN_COSTS[card.id] !== undefined) {
@@ -224,8 +228,8 @@ function deserializeState(snap) {
   const savedG = G;
   G = newG; // effects.jsのonCardEnterFieldがG.player/G.enemyを参照するため
 
-  newG.player.field.forEach(bc => onCardEnterField(newG.player, bc));
-  newG.enemy.field.forEach(bc => onCardEnterField(newG.enemy, bc));
+  newG.player.field.forEach(bc => onCardEnterField(newG.player, bc, { skipConditionalKeywords: true }));
+  newG.enemy.field.forEach(bc => onCardEnterField(newG.enemy, bc, { skipConditionalKeywords: true }));
 
   G = savedG; // 呼び出し元で G = newG とするのでここはsavedGに戻す
   return newG;
@@ -601,6 +605,22 @@ async function applyGuestAction(type, payload) {
         const picked = graveyardSpells(G.enemy).find(c => c.id === payload.cardId);
         if (picked) recoverSpellFromGraveyard(G.enemy, picked);
         G._pendingSearch = null;
+      } else if (pending && pending.kind === 'recoverUnit') {
+        // c136カロン：Guestの墓地ユニット選択を検証して手札へ
+        const picked = graveyardUnits(G.enemy).find(c => c.id === payload.cardId);
+        if (picked) recoverFromGraveyard(G.enemy, picked);
+        G._pendingSearch = null;
+      } else if (pending && pending.kind === 'reviveMulti') {
+        // c140アズラエル：Guestの選択（最大count体・0体可）を検証して場へ。
+        // 墓地15枚条件は登場時判定済み。空き枠を超える分は出さない。
+        const ids = Array.isArray(payload.cardIds) ? payload.cardIds : [];
+        const maxCount = Math.min(pending.count || 2, FIELD_SLOTS - G.enemy.field.length);
+        ids.slice(0, Math.max(0, maxCount)).forEach(id => {
+          const entry = graveyardUnits(G.enemy).find(c => c.id === id);
+          if (entry) reviveUnitFromGraveyard(G.enemy, entry, undefined,
+            { grantHaste: false, returnAtOppEot: false });
+        });
+        G._pendingSearch = null;
       } else if (pending && pending.kind === 'revive') {
         // c120黄泉返り：Guestの墓地ユニット選択を検証して、選んだ枠に蘇生する
         const picked = graveyardUnits(G.enemy).find(c => c.id === payload.cardId);
@@ -616,7 +636,7 @@ async function applyGuestAction(type, payload) {
           const f = pending.filter;
           const range = f.maxCost !== undefined ? `コスト${f.maxCost}以下の`
             : f.minCost !== undefined ? `コスト${f.minCost}以上の` : '';
-          addLog(`相手：デッキから${range}ユニット1枚を手札に加えた`, 'important');
+          addLog(`相手：デッキから${range}${f.type || 'ユニット'}1枚を手札に加えた`, 'important');
         }
         G._pendingSearch = null;
       }

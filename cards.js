@@ -111,7 +111,7 @@ const ALL_CARDS = [
   {id:'c110', cost:2, name:'ブラウニー', type:'ユニット', atk:1, hp:3, keyword:'', trigger:'自ターン終了時', effect:'ランダムな傷ついた自ユニット1体を2点回復', aiRole:'', effects:[{trigger:'eot',kind:'heal',amount:2,target:{side:'ally',zone:'unit',select:'random',filter:'damaged'},quiet:true,log:'ブラウニー：「{target}」を2点回復した',logClass:'heal'}]},
   {id:'c111', cost:8, name:'フォルトゥナ', type:'ユニット', atk:5, hp:6, keyword:'至高', trigger:'', effect:'場にいる限り、自分がシジルを使用するたび、同じシジルを0コストでもう1回発動する', aiRole:'sigilSynergy'},
   {id:'c112', cost:10, name:'ウロボロス', type:'ユニット', atk:2, hp:2, keyword:'至高', trigger:'登場時', effect:'自分のHPを倍にする（最大50）', aiRole:'', effects:[{trigger:'battlecry',kind:'doubleHp',cap:50,log:'ウロボロス登場時：HPが倍になった（HP: {hp}）',logClass:'heal'}]},
-  {id:'c113', cost:3, name:'フギン', type:'ユニット', atk:2, hp:3, keyword:'', trigger:'登場時', effect:'デッキの上4枚を見て1枚選んで手札に加え、残りをデッキの下に戻す', aiRole:'', effects:[{trigger:'battlecry',kind:'lookTop',amount:4}]},
+  {id:'c113', cost:3, name:'フギン', type:'ユニット', atk:2, hp:3, keyword:'', trigger:'登場時', effect:'デッキからスペル1枚を選んで手札に加える。デッキをシャッフルする', aiRole:'', effects:[{trigger:'battlecry',kind:'search',filter:{type:'スペル'}}]},
   {id:'c114', cost:3, name:'ムニン', type:'ユニット', atk:2, hp:3, keyword:'', trigger:'登場時', effect:'自分の墓地のスペル1枚を選んで手札に加える', aiRole:'', effects:[{trigger:'battlecry',kind:'recoverSpell'}]},
   {id:'c115', cost:2, name:'マナシールド', type:'陣地', atk:0, hp:0, keyword:'', trigger:'自ターン開始時', effect:'場にある限り、自分が受けるダメージを2軽減する\n◆自ターン開始時　マナを1消費する。払えなければ破壊される', aiRole:'manaShield', effects:[{trigger:'aura',kind:'damageReduction',amount:2,stack:true},{trigger:'sot',kind:'upkeep',amount:1}]},
   {id:'c116', cost:6, name:'ケルベロス', type:'ユニット', atk:3, hp:7, keyword:'守護', trigger:'', effect:'このユニットが受けるダメージは3以下になる', aiRole:'', effects:[{trigger:'aura',kind:'damageCap',amount:3}]},
@@ -134,6 +134,11 @@ const ALL_CARDS = [
   {id:'c133', cost:4, name:'シルフ', type:'ユニット', atk:3, hp:2, keyword:'隠密', trigger:'登場時', effect:'風精の追い風1枚を手札に加える', aiRole:'', effects:[{trigger:'battlecry',kind:'addCardToHand',cardId:'c69',log:'シルフ登場時：「風精の追い風」を手札に加えた',logClass:'important'}]},
   {id:'c134', cost:4, name:'ナアマ', type:'ユニット', atk:2, hp:3, keyword:'', trigger:'登場時', effect:'敵ユニット1体の効果を無効化する（キーワード以外）', aiRole:'', effects:[{trigger:'battlecry',kind:'nullify',effectOnly:true,target:{side:'enemy',zone:'unit',select:'choose',count:1,skipIfNoCandidate:true},ai:{easy:'effectNullifyEasy',normal:'effectNullify'},log:'ナアマ登場時：「{target}」の効果を無効化',logClass:'damage'}]},
   {id:'c135', cost:5, name:'キルケー', type:'ユニット', atk:2, hp:3, keyword:'', trigger:'登場時', effect:'キルケーの薬1枚を手札に加える', aiRole:'', effects:[{trigger:'battlecry',kind:'addCardToHand',cardId:'c102',log:'キルケー登場時：「キルケーの薬」を手札に加えた',logClass:'important'}]},
+  {id:'c136', cost:3, name:'カロン', type:'ユニット', atk:2, hp:2, keyword:'', trigger:'登場時', effect:'自分の墓地のユニット1枚を選んで手札に加える', aiRole:'', effects:[{trigger:'battlecry',kind:'recoverUnit'}]},
+  {id:'c137', cost:4, name:'ヴリコラカス', type:'ユニット', atk:3, hp:3, keyword:'', trigger:'登場時', effect:'自分の墓地が8枚以上なら速攻・ドレインを得る', aiRole:'', effects:[{trigger:'battlecry',kind:'conditionalKeywords',graveyardAtLeast:8,keywords:['速攻','ドレイン']}]},
+  {id:'c138', cost:6, name:'グール', type:'ユニット', atk:3, hp:3, keyword:'速攻', trigger:'', effect:'自分の墓地2枚につき、このカードのコストが1下がる', aiRole:'', effects:[{trigger:'aura',kind:'graveyardCostReduction',per:2}]},
+  {id:'c139', cost:3, name:'ネクロポリス', type:'陣地', atk:0, hp:0, keyword:'', trigger:'自ターン終了時', effect:'1/1のトークンを召喚。自分の墓地が8枚以上なら2/2、15枚以上なら3/3のトークンを召喚', aiRole:'', effects:[{trigger:'eot',kind:'summon',token:{id:'tok_c139',name:'亡者',cost:1,atk:1,hp:1,keyword:''},tokenTiers:[{graveyardAtLeast:15,atk:3,hp:3,cost:3},{graveyardAtLeast:8,atk:2,hp:2,cost:2}],log:'ネクロポリス：亡者を召喚',logClass:'important'}]},
+  {id:'c140', cost:8, name:'アズラエル', type:'ユニット', atk:5, hp:5, keyword:'至高', trigger:'登場時', effect:'自分の墓地が15枚以上なら、墓地のユニット2体までを選んで場に出す', aiRole:'', effects:[{trigger:'battlecry',kind:'reviveMulti',count:2,condition:{graveyardAtLeast:15}}]},
 ];
 
 // トークンコスト（将来バウンスで手札に戻したときの出し直しコスト）。
@@ -151,6 +156,7 @@ const TOKEN_COSTS = {
   tok_c94: 1,   // 影 1/1 守護
   tok_c102: 2,  // 豚 2/3（キルケーの薬）
   tok_mid: 1,   // フェアリー 1/1（召喚シジル）
+  tok_c139: 1,  // 亡者 1/1（ネクロポリス。2/2・3/3は盤面のcostで出し直す）
   tok_coin: 0,  // 魔力の欠片（後攻補正）
 };
 

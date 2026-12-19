@@ -879,9 +879,55 @@ function aiCardValue(card, ai, player) {
     if (!eff || searchCandidates(ai, eff).length === 0) val -= 10;
     else if (ai.hand.length <= 3) val += 1.5;
   }
-  if (battlecryKind === 'lookTop') {
-    // フギン：デッキが残っていれば上4枚から選べる分だけ価値上昇
-    val += ai.deck.length > 0 ? 2 : -2;
+  if (battlecryKind === 'search') {
+    // フギン：デッキにスペルがあればサーチ分だけ価値上昇。なければただの2/3
+    const eff = getCardEffects(card, 'battlecry')[0];
+    const candidates = eff ? searchCandidates(ai, eff) : [];
+    val += candidates.length > 0
+      ? 2 + Math.min(2, Math.max(...candidates.map(c => c.cost)) * 0.3)
+      : -2;
+  }
+  if (battlecryKind === 'recoverUnit') {
+    // カロン：墓地にユニットがあるとき出す価値を上げる。なければただの2/2
+    const graveUnits = (typeof graveyardUnits === 'function') ? graveyardUnits(ai) : [];
+    if (graveUnits.length > 0) {
+      val += 2 + Math.min(2, Math.max(...graveUnits.map(c => c.cost)) * 0.3);
+    } else {
+      val -= 2;
+    }
+  }
+  if (battlecryKind === 'reviveMulti') {
+    // アズラエル：墓地15枚以上で蘇生できるなら大きく加点。未満は温存寄り
+    const graveCount = ensureGraveyard(ai).length;
+    const candidates = (typeof graveyardUnits === 'function') ? graveyardUnits(ai) : [];
+    if (graveCount >= 15 && candidates.length > 0 && ai.field.length < 4) {
+      const picks = aiChooseReviveCards(ai, player, candidates,
+        Math.min(2, 4 - ai.field.length));
+      val += 2 + picks.reduce((sum, c) => sum + aiReviveScore(c, ai, player) * 0.5, 0);
+    } else if (graveCount < 15) {
+      val -= 3;
+    }
+  }
+  // 条件キーワード（ヴリコラカス）：召喚時点で条件を満たしていれば速攻・ドレイン分を加点。
+  // 満たしていなければ墓地の溜まり具合で少しだけ割り引く
+  const condKw = getCardEffects(card, 'battlecry').find(e => e.kind === 'conditionalKeywords');
+  if (condKw) {
+    const graveCount = ensureGraveyard(ai).length;
+    val += graveCount >= (condKw.graveyardAtLeast || 8) ? 3
+      : -1.5 + graveCount * 0.15;
+  }
+  // 墓地軽減（グール）：軽減が小さいうちは割高なので温存寄り。
+  // 軽減後の実効コストで出せるかどうかは playable 判定側（effectiveCost）で見る
+  if (getCardEffects(card, 'aura').some(e => e.kind === 'graveyardCostReduction')) {
+    const reduction = (typeof graveyardCostReduction === 'function')
+      ? graveyardCostReduction(card, ai) : 0;
+    if (reduction < 2) val -= 2.5;
+    else if (reduction >= 4) val += 1.5;
+  }
+  // ネクロポリス：毎ターン亡者を出す陣地。盤面が埋まっていると出せない分を割引
+  if (card.id === 'c139') {
+    val += ai.field.length >= 4 ? -2 : 2;
+    if (ensureGraveyard(ai).length >= 8) val += 1.5;
   }
   if (battlecryKind === 'recoverSpell') {
     // ムニン：墓地にスペルがあるとき出す価値を上げる。なければただの2/3
@@ -1686,7 +1732,7 @@ function aiChooseSearchCard(ai, player, candidates, effect) {
   }
   if (difficulty === 'normal') {
     return [...candidates].sort((a, b) =>
-      b.cost - a.cost || (b.atk + b.hp) - (a.atk + a.hp))[0];
+      b.cost - a.cost || ((b.atk || 0) + (b.hp || 0)) - ((a.atk || 0) + (a.hp || 0)))[0];
   }
   // つよい：盤面・HP状況で選ぶ
   const incoming = player.field.filter(c => c.type === 'ユニット')
@@ -1696,6 +1742,7 @@ function aiChooseSearchCard(ai, player, candidates, effect) {
     if ((c.keyword || '').includes('守護') && (ai.hp <= 12 || incoming >= ai.hp - 3)) v += 3;
     if ((c.keyword || '').includes('速攻') && player.hp <= 12) v += 3;
     if (c.trigger && c.trigger.includes('登場時')) v += 1.5;
+    if (c.type === 'スペル' && c.effect && c.effect.includes('ダメージ')) v += 1;
     // 次ターンに出せる範囲を優先し、出せない大型は割り引く
     if (c.cost <= ai.maxMana + 1) v += 1;
     else v -= (c.cost - (ai.maxMana + 1)) * 0.7;
@@ -1726,6 +1773,17 @@ function aiReviveScore(card, ai, player) {
   // 相手HPに届く打点ならフィニッシャーとして加点
   if (player && card.atk >= player.hp) v += 4;
   return v;
+}
+// アズラエル用：蘇生対象を最大count体まで選ぶ（速攻付与なし前提の評価）。
+// 同名複数も候補の実在分だけ選べる。
+function aiChooseReviveCards(ai, player, candidates, count) {
+  if (!candidates || candidates.length === 0 || !(count > 0)) return [];
+  const difficulty = G.aiDifficulty || 'normal';
+  const sorted = difficulty === 'easy'
+    ? [...candidates].sort((a, b) => b.atk - a.atk || b.hp - a.hp)
+    : [...candidates].sort((a, b) =>
+        aiReviveScore(b, ai, player) - aiReviveScore(a, ai, player));
+  return sorted.slice(0, count);
 }
 function aiChooseReviveCard(ai, player, candidates) {
   if (!candidates || candidates.length === 0) return null;

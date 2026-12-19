@@ -603,6 +603,8 @@ function createBoardCard(card) {
     armor: 0, // 付与された装甲（場を離れると消える。手札の状態は持ち越さない）
     keywordNullified: false, // キーワード無効化済み（元からの装甲も消える。再登場でリセット）
     effectNullified: false, // 効果のみ無効化済み（キーワード・装甲は残る。再登場でリセット）
+    _condKwApplied: false, // 条件キーワード付与済み（再登場でリセット）
+    _condKwChecked: false, // 条件キーワード判定済み（場入り時に一度だけ判定）
   };
 }
 
@@ -882,8 +884,11 @@ function sendToGraveyard(pl, card) {
 function graveyardSpells(pl) {
   return ensureGraveyard(pl).filter(c => c.type === 'スペル');
 }
-// ムニン：墓地のスペル1枚を手札へ。墓地からは除かれ、再使用後にまた墓地へ入る
-function recoverSpellFromGraveyard(pl, entry) {
+// ムニン（スペル）／カロン（ユニット）：墓地のカード1枚を手札へ。
+// 墓地からは除かれ、再使用後にまた墓地へ入る。トークンも対象に含む
+// （ムニンが魔力の欠片を回収できる既存挙動と揃える）。
+// 手札上限なら回収できず墓地に戻る（既存の回収系と揃える）。
+function recoverFromGraveyard(pl, entry) {
   const grave = ensureGraveyard(pl);
   const idx = grave.indexOf(entry);
   if (idx < 0) return false;
@@ -897,15 +902,57 @@ function recoverSpellFromGraveyard(pl, entry) {
   addLog(`${actorLabel(pl)}：墓地から「${entry.name}」を手札に加えた`, 'important');
   return true;
 }
+function recoverSpellFromGraveyard(pl, entry) {
+  return recoverFromGraveyard(pl, entry);
+}
 function graveyardUnits(pl) {
   return ensureGraveyard(pl).filter(c => c.type === 'ユニット');
+}
+// 条件キーワード（c137ヴリコラカス）：場に出た時点の持ち主の墓地枚数で
+// 一度だけ判定する。召喚時に墓地8枚以上なら速攻・ドレインを付与し、
+// その後墓地が減っても外れない。8枚未満ならバニラのままで、後から
+// 墓地が増えても付かない。黄泉返り・アズラエルでの蘇生、バウンス後の
+// 再召喚も「場に出た時点」で再判定する（新しい盤面カードになるため）。
+// 奪取・オンライン復元では再判定しない（付与済みなら付いたまま、
+// バニラならバニラのまま）。効果のみ無効化では付与済みキーワードは残る
+// （既に得たキーワードは残る既存ルール）。完全／キーワードのみ無効化で消える。
+function applyConditionalKeywordsOnEnter(pl, unit) {
+  if (!pl || !unit || unit._condKwChecked) return;
+  const condEffects = getCardEffects(unit, 'battlecry')
+    .filter(e => e.kind === 'conditionalKeywords');
+  if (condEffects.length === 0) return;
+  unit._condKwChecked = true;
+  const graveCount = ensureGraveyard(pl).length;
+  const active = !unit.keywordNullified && !isEffectNullified(unit) &&
+    condEffects.some(e => graveCount >= (e.graveyardAtLeast || 0));
+  if (!active) return;
+  const keywords = [...new Set(condEffects.flatMap(e => e.keywords || []))];
+  const current = (unit.keyword || '').split('・').filter(Boolean);
+  keywords.forEach(k => { if (!current.includes(k)) current.push(k); });
+  unit.keyword = current.join('・');
+  unit._condKwApplied = true;
+  if (keywords.includes('速攻') && unit.sleeping && !unit.hasAttacked) {
+    unit.sleeping = false;
+  }
+}
+// 墓地参照のコスト軽減量（c138グール）：持ち主の墓地総枚数（スペル・陣地・
+// トークン・魔力の欠片含む）per枚につき1軽減。
+function graveyardCostReduction(card, ownerPl) {
+  const effect = getCardEffects(card, 'aura')
+    .find(e => e.kind === 'graveyardCostReduction');
+  if (!effect || !ownerPl) return 0;
+  return Math.floor(ensureGraveyard(ownerPl).length / (effect.per || 2));
 }
 // 黄泉返り（c120）：墓地のユニット1体を場に出す。召喚ではないので
 // 登場時効果・相手召喚時リスナーは発動しない。速攻を得て即攻撃でき、
 // 相手ターン終了時に破壊される（帰還スケジュールは _reviveOwner に
 // 元の持ち主への参照を持ち、奪取されても持ち主は変わらない）。
 // バウンスで手札に戻ればスケジュールは消える（手札カードは素の定義から作る）。
-function reviveUnitFromGraveyard(pl, entry, slot) {
+// opts.grantHaste / opts.returnAtOppEot が既定（黄泉返り）。
+// アズラエルは両方なし：速攻は元から持つユニットだけ、破壊スケジュールなし。
+function reviveUnitFromGraveyard(pl, entry, slot, opts) {
+  const grantHaste = !opts || opts.grantHaste !== false;
+  const returnAtOppEot = !opts || opts.returnAtOppEot !== false;
   const grave = ensureGraveyard(pl);
   const idx = grave.indexOf(entry);
   if (idx < 0 || entry.type !== 'ユニット' || pl.field.length >= FIELD_SLOTS) return null;
@@ -914,15 +961,19 @@ function reviveUnitFromGraveyard(pl, entry, slot) {
   // 無効化・装甲は墓地から持ち込まない。バウンスの手札カード化と同じ経路）
   const base = makeBouncedHandCard(entry);
   const bc = createBoardCard(base);
-  bc.sleeping = false; // 速攻付与
-  if (!(bc.keyword || '').includes('速攻')) {
-    bc.keyword = bc.keyword ? `${bc.keyword}・速攻` : '速攻';
+  if (grantHaste) {
+    bc.sleeping = false; // 速攻付与
+    if (!(bc.keyword || '').includes('速攻')) {
+      bc.keyword = bc.keyword ? `${bc.keyword}・速攻` : '速攻';
+    }
+  } else if ((bc.keyword || '').includes('速攻')) {
+    bc.sleeping = false; // 元から速攻を持つユニットはそのまま攻撃できる
   }
-  bc._reviveOwner = pl;
+  if (returnAtOppEot) bc._reviveOwner = pl;
   bc._owner = pl;
   assignFieldSlot(pl, bc, slot);
   pl.field.push(bc);
-  addLog(`${actorLabel(pl)}：墓地から「${bc.name}」を場に出した（速攻）`, 'important');
+  addLog(`${actorLabel(pl)}：墓地から「${bc.name}」を場に出した${grantHaste ? '（速攻）' : ''}`, 'important');
   onCardEnterField(pl, bc); // オーラ・在場リスナーは通常どおり働く
   triggerAllyEnter(pl, bc); // 味方場入り（ティターニア等）
   return bc;
@@ -1163,10 +1214,20 @@ function isManaAuraActive() {
     getCardEffects(c, 'aura').some(e => e.manaHalf)));
 }
 
-// 手札カードの実効コストを返す（魔力の源泉オーラ適用）
-function effectiveCost(card) {
-  if (isManaAuraActive()) return Math.ceil(card.cost / 2);
-  return card.cost;
+// 手札カードの実効コストを返す（墓地軽減→魔力溢れる遺跡オーラの順）。
+// 持ち主は引数で渡せる。省略時は手札の在りかから推定し、どちらにも
+// なければ現在のターンプレイヤー（使用・返金・カウンター判定の文脈）。
+function effectiveCost(card, ownerPl) {
+  if (!card) return 0;
+  let owner = ownerPl || null;
+  if (!owner && typeof G !== 'undefined' && G && G.player && G.enemy) {
+    if ((G.enemy.hand || []).includes(card)) owner = G.enemy;
+    else if ((G.player.hand || []).includes(card)) owner = G.player;
+    else owner = G.isPlayerTurn ? G.player : G.enemy;
+  }
+  let cost = Math.max(0, card.cost - graveyardCostReduction(card, owner));
+  if (isManaAuraActive()) cost = Math.ceil(cost / 2);
+  return cost;
 }
 
 function hasPenetrate(card, pl) {
@@ -1547,7 +1608,7 @@ function resolveSearchPick(pl, effect, picked) {
   const f = effect.filter || {};
   const range = f.maxCost !== undefined ? `コスト${f.maxCost}以下の`
     : f.minCost !== undefined ? `コスト${f.minCost}以上の` : '';
-  addLog(`${actorLabel(pl)}：デッキから${range}ユニット1枚を手札に加えた`, 'important');
+  addLog(`${actorLabel(pl)}：デッキから${range}${f.type || 'ユニット'}1枚を手札に加えた`, 'important');
   return true;
 }
 
@@ -1708,6 +1769,11 @@ function makeBouncedHandCard(unit) {
     if (!base && unit.id === 'tok_mid') {
       base = {id:'tok_mid', name:'フェアリー', cost:1, atk:1, hp:1, keyword:''};
     }
+    if (unit.id === 'tok_c139') {
+      // 亡者は墓地枚数で 1/1・2/2・3/3 と可変。盤面の姿のまま出し直す
+      const x = unit.cost || unit.atk || 1;
+      base = {id:'tok_c139', name:'亡者', cost:x, atk:unit.atk, hp:unit.hp, keyword:''};
+    }
     if (!base && unit.id === 'tok_c78') {
       // キメラは可変（コスト＝ATK＝HP）。盤面の cost が素の値
       const x = unit.cost || 1;
@@ -1841,6 +1907,19 @@ function applyDeclaredEffect(pl, source, effect, target) {
           const tpl = effect.token.copyOf
             ? {...ALL_CARDS.find(c => c.id === effect.token.copyOf)}
             : {...effect.token, type: 'ユニット', trigger: '', effect: '', aiRole: ''};
+          // 墓地枚数でトークンが強くなる宣言（c139ネクロポリス）。
+          // 判定は召喚時点の持ち主の墓地総枚数。大きい段階を優先する。
+          if (Array.isArray(effect.tokenTiers)) {
+            const graveCount = ensureGraveyard(pl).length;
+            const tier = [...effect.tokenTiers]
+              .sort((a, b) => (b.graveyardAtLeast || 0) - (a.graveyardAtLeast || 0))
+              .find(t => graveCount >= (t.graveyardAtLeast || 0));
+            if (tier) {
+              tpl.atk = tier.atk; tpl.hp = tier.hp;
+              if (tier.cost !== undefined) tpl.cost = tier.cost;
+              if (tier.keyword !== undefined) tpl.keyword = tier.keyword;
+            }
+          }
           if (tpl.cost === undefined) tpl.cost = 0;
           // 死亡時トークンは、破壊された元ユニットの枠を優先する。
           // 破壊処理の途中（元ユニットがまだ場の配列に残っている経路）でも
@@ -2179,7 +2258,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
           stealTarget.sleepAttacked = false; // 奪取の攻撃済みはオーラでも解除しない
           stealTarget.uid = Math.random(); // UIDを更新
           pl.field.push(stealTarget);
-          onCardEnterField(pl, stealTarget);
+          onCardEnterField(pl, stealTarget, { skipConditionalKeywords: true }); // 奪取では条件キーワードを再判定しない
           triggerAllyEnter(pl, stealTarget); // 奪取先の場に出たものとして数える
           addLog(`「${stealTarget.name}」を奪取！自分の場に移した${stealTarget.sleeping ? '（睡眠）' : ''}`, 'important');
           renderAll();
@@ -2259,6 +2338,12 @@ function applyDeclaredEffect(pl, source, effect, target) {
         }
         break;
       }
+      case 'conditionalKeywords': {
+        // ヴリコラカス：場入り時（onCardEnterField）に判定・付与済み。
+        // 登場時効果として宣言しているが、ここでは何もしない
+        // （蘇生時は登場時効果が発動しないため、判定は場入り側で行う）。
+        break;
+      }
       case 'nullify': {
         // c73リリス full:true（完全無効化）/ c97サキュバス（キーワードのみ）/
         // c134ナアマ effectOnly:true（効果のみ。キーワード・装甲は残る）
@@ -2267,7 +2352,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
           if (effect.full) applyNullify(tgt.card);
           else if (effect.effectOnly) applyEffectNullify(tgt.card);
           // キーワードのみ無効化：付与装甲に加え、元からの装甲も消える
-          else { tgt.card.keyword = ''; tgt.card.armor = 0; tgt.card.keywordNullified = true; }
+          else { tgt.card.keyword = ''; tgt.card.armor = 0; tgt.card._condKwApplied = false; tgt.card.keywordNullified = true; }
         }
         break;
       }
@@ -2397,6 +2482,51 @@ function applyDeclaredEffect(pl, source, effect, target) {
             ? aiChooseSearchCard(pl, opp, candidates, effect)
             : candidates[0];
           if (pick) recoverSpellFromGraveyard(pl, pick);
+        }
+        logSuppressed = true;
+        break;
+      }
+      case 'recoverUnit': {
+        // c136カロン：自分の墓地のユニット1枚を選んで手札へ（トークン含む）。
+        // 墓地にユニットがなければ通常召喚のまま何もしない。
+        const candidates = graveyardUnits(pl);
+        if (candidates.length === 0) { logSuppressed = true; break; }
+        if (pl === G.player && G._applyingGuestAction) {
+          G._pendingSearch = { kind: 'recoverUnit' };
+          addLog('相手が墓地からユニットを選んでいます', null);
+        } else if (pl === G.player) {
+          G.phase = 'search';
+          G.searchMode = { effect, sourceName: source ? source.name : '' };
+          showSearchModal(effect, source ? source.name : '');
+        } else {
+          const pick = (typeof aiChooseSearchCard === 'function')
+            ? aiChooseSearchCard(pl, opp, candidates, effect)
+            : candidates[0];
+          if (pick) recoverFromGraveyard(pl, pick);
+        }
+        logSuppressed = true;
+        break;
+      }
+      case 'reviveMulti': {
+        // c140アズラエル：墓地15枚以上（condition判定済み）で墓地のユニット
+        // 最大count体を選んで場に出す。速攻付与・破壊スケジュールなし。
+        // 盤面の空き枠が足りなければ出せる分だけ。候補なし・満杯なら通常召喚。
+        const candidates = graveyardUnits(pl);
+        const maxCount = Math.min(effect.count || 2, FIELD_SLOTS - pl.field.length);
+        if (candidates.length === 0 || maxCount <= 0) { logSuppressed = true; break; }
+        if (pl === G.player && G._applyingGuestAction) {
+          G._pendingSearch = { kind: 'reviveMulti', count: maxCount };
+          addLog('相手が墓地からユニットを選んでいます', null);
+        } else if (pl === G.player) {
+          G.phase = 'search';
+          G.searchMode = { effect, sourceName: source ? source.name : '', maxCount };
+          showSearchModal(effect, source ? source.name : '');
+        } else {
+          const picks = (typeof aiChooseReviveCards === 'function')
+            ? aiChooseReviveCards(pl, opp, candidates, maxCount)
+            : candidates.slice(0, maxCount);
+          picks.forEach(pick => reviveUnitFromGraveyard(pl, pick, undefined,
+            { grantHaste: false, returnAtOppEot: false }));
         }
         logSuppressed = true;
         break;
@@ -2599,7 +2729,7 @@ function applyCounterIfAny(pl, card) {
   const idx = oppPl.field.findIndex(c => {
     if (isEffectNullified(c)) return false;
     const counter = getCardEffects(c, 'counter')[0];
-    return counter && counter.types.includes(card.type) && effectiveCost(card) <= counter.maxCost;
+    return counter && counter.types.includes(card.type) && effectiveCost(card, pl) <= counter.maxCost;
   });
   if (idx < 0) return false;
   const counterCard = oppPl.field.splice(idx, 1)[0];
@@ -2702,7 +2832,10 @@ function executePlayCard(pl, handIdx, target, slot) {
     onlineExtra.waveDiscardIdx = target.discardIdx;
   }
   const onlineAction = buildOnlineAction('play-card', target, onlineExtra);
-  pl.mana -= effectiveCost(card);
+  // 支払い額は手札にある時点で確定させる（墓地軽減は墓地枚数で変わるため、
+  // 返金経路で再計算すると額がずれる）
+  const paidCost = effectiveCost(card, pl);
+  pl.mana -= paidCost;
   pl.hand.splice(handIdx, 1);
 
   const isPlayer = pl === G.player;
@@ -2710,7 +2843,7 @@ function executePlayCard(pl, handIdx, target, slot) {
 
   if (card.type === 'ユニット') {
     if (pl.field.length >= 5) {
-      pl.mana += effectiveCost(card);
+      pl.mana += paidCost;
       pl.hand.splice(handIdx, 0, card);
       addLog(`フィールドが満員のため「${card.name}」を召喚できません`, 'damage');
       renderAll();
@@ -2763,7 +2896,7 @@ function executePlayCard(pl, handIdx, target, slot) {
         ? target.targets.map(t => t && t.card).filter(Boolean) : [];
       if (!discardCard || discardCard === card ||
           !waveSelectionValid(pl, discardCard, targetCards)) {
-        pl.mana += effectiveCost(card);
+        pl.mana += paidCost;
         pl.hand.splice(handIdx, 0, card);
         G.phase = 'main';
         G.selectedCard = null;
@@ -2790,7 +2923,7 @@ function executePlayCard(pl, handIdx, target, slot) {
       : card.effect.includes('相手または') || card.effect.includes('プレイヤー一人');
     const hasValidTarget = (target && target.card) || (target && target.type === 'face') || (target && target.type === 'ally') || (target && target.type === 'multi');
     if ((requiresUnitTarget || requiresFaceTarget) && !hasValidTarget) {
-      pl.mana += effectiveCost(card);
+      pl.mana += paidCost;
       pl.hand.splice(handIdx, 0, card);
       G.phase = 'main';
       G.selectedCard = null;
@@ -2805,7 +2938,7 @@ function executePlayCard(pl, handIdx, target, slot) {
     // キャンセル・返金する
     if (declaredChoose && target && target.card &&
         resolveDeclaredTargets(pl, card, declaredChoose, target).length === 0) {
-      pl.mana += effectiveCost(card);
+      pl.mana += paidCost;
       pl.hand.splice(handIdx, 0, card);
       G.phase = 'main';
       G.selectedCard = null;
@@ -2819,7 +2952,7 @@ function executePlayCard(pl, handIdx, target, slot) {
     // 黄泉返り：墓地にユニットがいない／場が満員ならキャンセル・返金
     const reviveEffect = getReviveEffect(card);
     if (reviveEffect && (graveyardUnits(pl).length === 0 || pl.field.length >= FIELD_SLOTS)) {
-      pl.mana += effectiveCost(card);
+      pl.mana += paidCost;
       pl.hand.splice(handIdx, 0, card);
       G.phase = 'main';
       G.selectedCard = null;
@@ -2834,7 +2967,7 @@ function executePlayCard(pl, handIdx, target, slot) {
     // サーチで候補がなければキャンセル・返金（UIでも使用不可にしている）
     const searchEffect = getSearchEffect(card);
     if (searchEffect && searchCandidates(pl, searchEffect).length === 0) {
-      pl.mana += effectiveCost(card);
+      pl.mana += paidCost;
       pl.hand.splice(handIdx, 0, card);
       G.phase = 'main';
       G.selectedCard = null;
@@ -3659,7 +3792,8 @@ function executeAttack(atkPl, attacker, defPl, target) {
 function choiceCandidates(effect) {
   if (effect.kind === 'lookTop') return G.player.deck.slice(0, effect.amount || 4);
   if (effect.kind === 'recoverSpell') return graveyardSpells(G.player);
-  if (effect.kind === 'revive') return graveyardUnits(G.player);
+  if (effect.kind === 'recoverUnit') return graveyardUnits(G.player);
+  if (effect.kind === 'revive' || effect.kind === 'reviveMulti') return graveyardUnits(G.player);
   return searchCandidates(G.player, effect);
 }
 function cardTileHtml(card, count) {
@@ -3695,6 +3829,7 @@ function showSearchModal(effect, sourceName) {
       <div style="background:#1a1a2e;border:2px solid #a855f7;border-radius:12px;padding:1rem 0.7rem;max-width:560px;width:94%;max-height:88vh;overflow-y:auto;text-align:center;">
         <div id="search-modal-title" style="font-size:1.1rem;color:#e2b4ff;margin-bottom:0.8rem;font-weight:bold;"></div>
         <div id="search-list" style="display:flex;flex-wrap:nowrap;overflow-x:auto;gap:0.55rem;justify-content:safe center;align-items:flex-start;margin-bottom:0.5rem;padding:2px 2px 8px;"></div>
+        <button id="search-confirm-btn" style="display:none;background:#7c3aed;border:1px solid #a855f7;border-radius:6px;color:#fff;padding:0.5rem 1.6rem;cursor:pointer;font-size:0.95rem;font-weight:bold;">決定</button>
       </div>`;
     document.body.appendChild(modal);
   }
@@ -3703,12 +3838,17 @@ function showSearchModal(effect, sourceName) {
     subtitle = `デッキの上${Math.min(effect.amount || 4, G.player.deck.length)}枚から1枚選んでください（残りはデッキの下へ）`;
   } else if (effect.kind === 'recoverSpell') {
     subtitle = '墓地のスペルを1枚選んでください';
+  } else if (effect.kind === 'recoverUnit') {
+    subtitle = '墓地のユニットを1枚選んでください';
   } else if (effect.kind === 'revive') {
     subtitle = '墓地のユニットを1体選んでください（速攻を得て、相手ターン終了時に破壊されます）';
+  } else if (effect.kind === 'reviveMulti') {
+    const maxCount = (G.searchMode && G.searchMode.maxCount) || effect.count || 2;
+    subtitle = `墓地のユニットを${maxCount}体まで選んで場に出してください（選ばずに決定もできます）`;
   } else {
     const f = effect.filter || {};
-    const range = f.maxCost !== undefined ? `コスト${f.maxCost}以下のユニット`
-      : f.minCost !== undefined ? `コスト${f.minCost}以上のユニット` : 'ユニット';
+    const range = f.maxCost !== undefined ? `コスト${f.maxCost}以下の${f.type || 'ユニット'}`
+      : f.minCost !== undefined ? `コスト${f.minCost}以上の${f.type || 'ユニット'}` : (f.type || 'ユニット');
     subtitle = `デッキから${range}を1枚選んでください`;
   }
   document.getElementById('search-modal-title').innerHTML =
@@ -3730,13 +3870,57 @@ function showSearchModal(effect, sourceName) {
     tiles = [...grouped.values()]
       .sort((a, b) => a.card.cost - b.card.cost || a.card.name.localeCompare(b.card.name, 'ja'));
   }
+  const isMulti = effect.kind === 'reviveMulti';
+  const maxCount = isMulti
+    ? Math.min((G.searchMode && G.searchMode.maxCount) || effect.count || 2,
+        candidates.length)
+    : 1;
+  const selected = new Map(); // id -> 選択数（同名複数選択可）
+  const confirmBtn = document.getElementById('search-confirm-btn');
+  const selectedTotal = () => [...selected.values()].reduce((a, b) => a + b, 0);
+  const updateMultiUi = () => {
+    if (!isMulti) return;
+    confirmBtn.style.display = 'inline-block';
+    confirmBtn.textContent = `決定（${selectedTotal()}/${maxCount}体）`;
+    list.querySelectorAll('button[data-card-id]').forEach(btn => {
+      const n = selected.get(btn.dataset.cardId) || 0;
+      btn.style.borderColor = n > 0 ? '#ffd76a' : '#555';
+      btn.style.boxShadow = n > 0 ? '0 0 0 2px #ffd76a' : '';
+      const badge = btn.querySelector('.multi-selected-badge');
+      if (badge) {
+        badge.textContent = n > 0 ? `選択中×${n}` : '';
+        badge.style.display = n > 0 ? 'block' : 'none';
+      }
+    });
+  };
   tiles.forEach(({card, count}) => {
     const btn = document.createElement('button');
     btn.style.cssText = CARD_TILE_STYLE;
-    btn.innerHTML = cardTileHtml(card, count);
-    btn.onclick = () => completeSearchChoice(card.id);
+    btn.dataset.cardId = card.id;
+    btn.innerHTML = cardTileHtml(card, count) +
+      (isMulti ? '<div class="multi-selected-badge" style="display:none;background:#ffd76a;color:#111;font-weight:bold;font-size:0.75rem;padding:2px 0"></div>' : '');
+    btn.onclick = () => {
+      if (!isMulti) { completeSearchChoice(card.id); return; }
+      const n = selected.get(card.id) || 0;
+      if (n >= count || selectedTotal() >= maxCount) {
+        // 上限まで選んだタイルを再タップしたら1つ外す
+        if (n > 0) selected.set(card.id, n - 1);
+      } else {
+        selected.set(card.id, n + 1);
+      }
+      if ((selected.get(card.id) || 0) === 0) selected.delete(card.id);
+      updateMultiUi();
+    };
     list.appendChild(btn);
   });
+  if (confirmBtn) {
+    confirmBtn.style.display = isMulti ? 'inline-block' : 'none';
+    confirmBtn.onclick = isMulti
+      ? () => completeMultiReviveChoice([...selected.entries()]
+          .flatMap(([id, n]) => Array(n).fill(id)))
+      : null;
+  }
+  updateMultiUi();
   modal.style.display = 'flex';
 }
 
@@ -3751,6 +3935,8 @@ function completeSearchChoice(cardId) {
     picked = G.player.deck.slice(0, effect.amount || 4).find(c => c.id === cardId);
   } else if (effect.kind === 'recoverSpell') {
     picked = graveyardSpells(G.player).find(c => c.id === cardId);
+  } else if (effect.kind === 'recoverUnit') {
+    picked = graveyardUnits(G.player).find(c => c.id === cardId);
   } else if (effect.kind === 'revive') {
     picked = graveyardUnits(G.player).find(c => c.id === cardId);
   } else {
@@ -3763,11 +3949,37 @@ function completeSearchChoice(cardId) {
   if (modal) modal.style.display = 'none';
   if (effect.kind === 'lookTop') resolveLookTopPick(G.player, effect.amount || 4, picked);
   else if (effect.kind === 'recoverSpell') recoverSpellFromGraveyard(G.player, picked);
+  else if (effect.kind === 'recoverUnit') recoverFromGraveyard(G.player, picked);
   else if (effect.kind === 'revive') reviveUnitFromGraveyard(G.player, picked, slot);
   else resolveSearchPick(G.player, effect, picked);
   if (G.onlineMode && !G._applyingGuestAction) {
     if (Online.myRole === 'host') hostPushSnapshot();
     else sendAction({ type: 'search-choice', cardId, kind: effect.kind });
+  }
+  renderAll();
+}
+
+// アズラエル（c140）：墓地ユニットを最大2体まで選んで場に出す確定処理。
+// 0体での決定も可（出さない選択）。オンラインGuestはID列をHostへ送り、
+// Hostは search-choice アクションで検証して適用する。
+function completeMultiReviveChoice(cardIds) {
+  if (!G.searchMode || G.searchMode.effect.kind !== 'reviveMulti') return;
+  const effect = G.searchMode.effect;
+  const maxCount = Math.min(G.searchMode.maxCount || effect.count || 2,
+    FIELD_SLOTS - G.player.field.length);
+  const ids = (Array.isArray(cardIds) ? cardIds : []).slice(0, Math.max(0, maxCount));
+  G.searchMode = null;
+  G.phase = 'main';
+  const modal = document.getElementById('modal-search');
+  if (modal) modal.style.display = 'none';
+  ids.forEach(id => {
+    const entry = graveyardUnits(G.player).find(c => c.id === id);
+    if (entry) reviveUnitFromGraveyard(G.player, entry, undefined,
+      { grantHaste: false, returnAtOppEot: false });
+  });
+  if (G.onlineMode && !G._applyingGuestAction) {
+    if (Online.myRole === 'host') hostPushSnapshot();
+    else sendAction({ type: 'search-choice', cardIds: ids, kind: effect.kind });
   }
   renderAll();
 }
