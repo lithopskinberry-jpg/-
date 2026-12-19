@@ -140,6 +140,9 @@ function cardFilterTerms(card) {
   const effect = card.effect || '';
   DECK_FILTER_KEYWORDS.filter(t => effect.includes(t)).forEach(add);
   if (card.type === '陣地') add('陣地');
+  // 効果文に「トークン」と書かれていなくても、デッキ外からユニットを
+  // 生むカード（c53鷲獅子の黄金洞のグリフォン等）はトークン扱いで探せる
+  if ((card.effects || []).some(e => e.kind === 'summon')) add('トークン');
   return terms;
 }
 
@@ -1854,6 +1857,14 @@ function applyDeclaredEffect(pl, source, effect, target) {
               { ignoreSlotOf: useReplacement ? deathCtx.unit : null,
                 allowDyingReplacement: dyingStillOnField });
             if (!spawned) break;
+            // 召喚個体へのキーワード付与（c53黄金洞の速攻）。個体のみで、
+            // バウンス再召喚は素の定義に戻るため付与は持ち越さない。
+            if (effect.grantKeyword &&
+                !(spawned.keyword || '').includes(effect.grantKeyword)) {
+              spawned.keyword = spawned.keyword
+                ? `${spawned.keyword}・${effect.grantKeyword}` : effect.grantKeyword;
+              if (effect.grantKeyword === '速攻') spawned.sleeping = false;
+            }
             spawnedCount++;
             if (useReplacement) deathCtx.replacementUsed = true;
           }

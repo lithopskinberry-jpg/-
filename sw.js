@@ -2,7 +2,7 @@
 // 開くたびに最新版を取りに行き、オフライン時はキャッシュで起動する。
 // そのため、更新のたびにキャッシュ名を上げる必要は基本的にない
 // （キャッシュの掃除をしたいときだけ上げる）。
-const CACHE_NAME = 'dcg-v11';
+const CACHE_NAME = 'dcg-v12';
 
 // ネットワーク優先にするファイル（更新がすぐ反映されてほしいもの）
 const NETWORK_FIRST = [
@@ -71,7 +71,8 @@ function isNetworkFirst(url, request) {
 
 // リクエスト時：
 // - HTML/JS/manifest はネットワーク優先（取れたらキャッシュも更新、失敗時はキャッシュ）
-// - 画像・アイコン等はキャッシュ優先（なければネットワーク→キャッシュ保存）
+// - 画像・アイコン等はキャッシュを即返しつつ裏で更新（stale-while-revalidate）。
+//   絵を差し替えた場合も、次回表示から新しい絵になる
 self.addEventListener('fetch', event => {
   const { request } = event;
   if (request.method !== 'GET') return;
@@ -94,17 +95,16 @@ self.addEventListener('fetch', event => {
       })
     );
   } else {
+    const networkUpdate = fetch(request).then(res => {
+      if (res.ok) {
+        const copy = res.clone();
+        caches.open(CACHE_NAME).then(cache => cache.put(request, copy));
+      }
+      return res;
+    });
+    event.waitUntil(networkUpdate.catch(() => {}));
     event.respondWith(
-      caches.match(request).then(cached => {
-        if (cached) return cached;
-        return fetch(request).then(res => {
-          if (res.ok) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then(cache => cache.put(request, copy));
-          }
-          return res;
-        });
-      })
+      caches.match(request).then(cached => cached || networkUpdate)
     );
   }
 });

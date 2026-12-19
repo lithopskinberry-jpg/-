@@ -269,8 +269,9 @@
   .deck-sigil-desc {
     color: var(--text2);
     font-size: 0.75rem;
-    flex: 1;
-    min-width: 180px;
+    flex: 1 1 100%;
+    min-height: 2.4em;
+    line-height: 1.2;
   }
   .sigil-tab {
     padding: 0.2rem 0.6rem;
@@ -1546,10 +1547,14 @@
     width: 100%; height: 100%; object-fit: cover; display: block;
   }
   .portrait { overflow: hidden; }
-  .portrait .profile-portrait-fallback {
+  .portrait .profile-portrait-fallback,
+  .profile-icon .profile-portrait-fallback,
+  .profile-icon-choice .profile-portrait-fallback {
     position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   }
-  .portrait img.profile-portrait-img { position: relative; z-index: 1; }
+  .portrait img.profile-portrait-img,
+  .profile-icon img.profile-portrait-img,
+  .profile-icon-choice img { position: relative; z-index: 1; flex: none; }
   .title-profile-name {
     flex: 1; min-width: 0; color: #fff; font-weight: 700; font-size: 0.95rem;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -1613,7 +1618,7 @@
   <img class="title-bg-img" src="title.jpg" alt="タイトル" onerror="this.style.display='none'">
   <div class="mode-select-wrap">
     <div class="title-profile-bar">
-      <div class="profile-icon" id="title-profile-icon">🧙</div>
+      <div class="profile-icon" id="title-profile-icon"></div>
       <div class="title-profile-name" id="title-profile-name">プレイヤー</div>
       <button class="title-profile-btn" id="btn-profile-settings" onclick="openProfileSettings()">⚙ 設定</button>
     </div>
@@ -1638,7 +1643,7 @@
         <div class="mode-desc">はじめての方はこちら。操作しながら基本を覚えよう。</div>
       </div>
     </button>
-    <div style="text-align:center;font-size:0.7rem;color:rgba(0,0,0,0.45);">Ver. 2026.12.18o</div>
+    <div style="text-align:center;font-size:0.7rem;color:rgba(0,0,0,0.45);">Ver. 2026.12.19a</div>
   </div>
 </div>
 
@@ -1652,7 +1657,7 @@
   </div>
   <div class="profile-wrap">
     <div class="profile-preview">
-      <div class="profile-icon" id="profile-preview-icon">🧙</div>
+      <div class="profile-icon" id="profile-preview-icon"></div>
       <div style="min-width:0;">
         <div class="profile-preview-name" id="profile-preview-name">プレイヤー</div>
         <div class="profile-preview-sub" id="profile-preview-sub">対戦画面とオンライン対戦で相手に表示されます</div>

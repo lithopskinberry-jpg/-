@@ -1937,6 +1937,7 @@ function renderProfileIconGrid() {
     btn.dataset.iconId = iconId;
     btn.title = profileIconCardName(iconId);
     const fb = document.createElement('span');
+    fb.className = 'profile-portrait-fallback';
     fb.textContent = '🧙';
     btn.appendChild(fb);
     const img = document.createElement('img');
