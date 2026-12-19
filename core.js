@@ -639,6 +639,7 @@ function startGame() {
       sigil: {...playerSigil},
       sigilUseCount: 0,
       sigilMaxUse: 1,
+      sigilBonusUses: 0,
       sigilDiscount: 0,
       extraSigils: [],
       deckOutCount: 0,
@@ -666,6 +667,7 @@ function startGame() {
       sigil: {...aiSigil},
       sigilUseCount: 0,
       sigilMaxUse: 1,
+      sigilBonusUses: 0,
       sigilDiscount: 0,
       extraSigils: [],
       deckOutCount: 0,
@@ -1050,6 +1052,7 @@ function startTurn() {
   pl.maxMana = Math.min(10, pl.maxMana + 1);
   pl.mana = pl.maxMana;
   pl.sigilUseCount = 0;
+  pl.sigilBonusUses = 0; // オースティンの上限+1はそのターンだけ
   document.getElementById('card-confirm-bar').classList.remove('active');
 
   // Draw（先攻1ターン目はドローなし）
@@ -1282,8 +1285,8 @@ function showCardConfirm(handIdx) {
   const noReviveCandidate = !!(reviveEff && graveyardUnits(G.player).length === 0);
   // 陣地対象で候補なしなら使用不可（c61万陣破：宣言 zone:'shrine' + skipIfNoCandidate）
   const confirmChoose = getChooseEffect(card);
-  const noFieldTarget = !!(confirmChoose && confirmChoose.target.zone === 'shrine' &&
-    confirmChoose.target.skipIfNoCandidate &&
+  const noFieldTarget = !!(confirmChoose &&
+    (confirmChoose.target.skipIfNoCandidate || confirmChoose.target.requireCandidate) &&
     declaredTargetCandidates(confirmChoose).length === 0);
   // サーチ（c103/c104）：デッキに候補がなければ使用不可
   const searchEff = getSearchEffect(card);
@@ -2007,6 +2010,10 @@ function applyDeclaredEffect(pl, source, effect, target) {
       case 'sigilUses':
         pl.sigilMaxUse = effect.amount;
         break;
+      case 'sigilBonusUse':
+        // オースティン：このターンの上限+1（複数体で累積、ターン開始でリセット）
+        pl.sigilBonusUses = (pl.sigilBonusUses || 0) + (effect.amount || 1);
+        break;
       case 'gainMana':
         // コイン（後攻補正）：このターンだけ使えるマナを増やす
         pl.mana += effect.amount || 1;
@@ -2272,7 +2279,7 @@ function applyDeclaredEffect(pl, source, effect, target) {
         // 死亡時効果は発動しない。盤面状態はリセットされ、
         // トークンも手札に戻って設定コストで再召喚できる。
         // 所有者の手札が上限（7枚）なら、既存の手札追加処理に合わせてバーンされる。
-        if (tgt && tgt.type === 'unit') {
+        if (tgt && tgt.card && (tgt.card.type === 'ユニット' || tgt.card.type === '陣地')) {
           const targetUnit = tgt.card;
           const ownerPl = G.player.field.includes(targetUnit) ? G.player
             : G.enemy.field.includes(targetUnit) ? G.enemy : null;
@@ -4088,6 +4095,32 @@ function currentSigilId() {
   return G.pendingSigilId || (G.player.sigil || selectedSigil).id;
 }
 
+// シジル使用上限（基本上限＋オースティンのこのターン分）
+function sigilUseLimit(pl) {
+  return (pl.sigilMaxUse || 1) + (pl.sigilBonusUses || 0);
+}
+
+// ファミリア c143：場にいる間、相手の手札が見える（無効化で止まる）
+function hasRevealHand(pl) {
+  return (pl.field || []).some(c => c.type === 'ユニット' && !isEffectNullified(c) &&
+    getCardEffects(c, 'aura').some(e => e.kind === 'revealHand'));
+}
+
+// フィル・ハイン c146：自分がシジルを使用するたび+1/+1（複製発動も1回分）
+function onSigilUsed(pl) {
+  (pl.field || []).forEach(c => {
+    if (c.type !== 'ユニット' || isEffectNullified(c)) return;
+    getCardEffects(c, 'sigilUse').forEach(e => {
+      if (e.kind !== 'growOnSigil') return;
+      c.currentAtk += e.atk || 0;
+      c.currentHp += e.hp || 0;
+      c.hp += e.hp || 0;
+      if (typeof animBuff === 'function') animBuff(c);
+      addLog(`${c.name}：シジルに呼応して+${e.atk || 0}/+${e.hp || 0}（${c.currentAtk}/${c.currentHp}）`, 'heal');
+    });
+  });
+}
+
 // フォルトゥナ c111：場にいる数だけシジル使用時に複製発動する
 function fortunaCount(pl) {
   return (pl.field || []).filter(c =>
@@ -4097,7 +4130,7 @@ function fortunaCount(pl) {
 function useSigil() {
   if (!G.isPlayerTurn || G.gameOver) return;
   if ((G.sigilEchoQueue || 0) > 0) return; // 複製発動の対象選択中
-  if (G.player.sigilUseCount >= G.player.sigilMaxUse) return;
+  if (G.player.sigilUseCount >= sigilUseLimit(G.player)) return;
   const cost = getSigilCost();
   if (G.player.mana < cost) return;
 
@@ -4228,6 +4261,7 @@ function executeSigil(target, sigilOverride, slot, opts) {
   G.phase = 'main';
   clearTargetPrompt();
   cleanDeadUnits();
+  onSigilUsed(G.player); // フィル・ハイン（複製発動も1回分）
   checkHp(G.enemy);
 
   // オンライン：シジル使用を送信

@@ -851,6 +851,16 @@
   .game-card.shrine { border-color: var(--purple); background: linear-gradient(135deg,#1a1535,#251545); }
   .game-card.shrine .gc-name { color: #cc99ff; }
 
+  .enemy-card-face {
+    height: 42px; min-width: 44px; max-width: 72px; padding: 2px 4px;
+    background: linear-gradient(135deg, #3a2a5a, #5a3a7a);
+    border: 1px solid var(--gold); border-radius: 4px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    font-size: 0.55rem; color: #fff; flex-shrink: 0; cursor: pointer; overflow: hidden;
+  }
+  .enemy-card-face .ecf-cost { color: var(--gold); font-weight: 700; font-size: 0.6rem; }
+  .enemy-card-face .ecf-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 64px; }
+  .hand-seen-eye { font-size: 1rem; flex-shrink: 0; align-self: center; }
   .enemy-card-back {
     width: 32px; height: 42px;
     background: linear-gradient(135deg, #1a2a5a, #2a3a7a);
@@ -1643,7 +1653,7 @@
         <div class="mode-desc">はじめての方はこちら。操作しながら基本を覚えよう。</div>
       </div>
     </button>
-    <div style="text-align:center;font-size:0.7rem;color:rgba(0,0,0,0.45);">Ver. 2026.12.19b</div>
+    <div style="text-align:center;font-size:0.7rem;color:rgba(0,0,0,0.45);">Ver. 2026.12.19c</div>
   </div>
 </div>
 

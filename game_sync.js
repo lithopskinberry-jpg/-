@@ -56,6 +56,7 @@ function serializeState(G) {
       deckOutCount: pl.deckOutCount || 0,
       sigilUseCount: pl.sigilUseCount,
       sigilMaxUse: pl.sigilMaxUse,
+      sigilBonusUses: pl.sigilBonusUses || 0,
       sigilDiscount: pl.sigilDiscount || 0,
       extraSigils: [...(pl.extraSigils || [])],
       sigil: { ...pl.sigil },
@@ -175,6 +176,7 @@ function deserializeState(snap) {
       deckOutCount: data.deckOutCount ?? 0,
       sigilUseCount: data.sigilUseCount ?? 0,
       sigilMaxUse: data.sigilMaxUse ?? 1,
+      sigilBonusUses: data.sigilBonusUses ?? 0,
       sigilDiscount: data.sigilDiscount ?? 0,
       extraSigils: Array.isArray(data.extraSigils) ? [...data.extraSigils] : [],
       sigil: { ...(data.sigil || {}) },
@@ -516,7 +518,7 @@ async function applyGuestAction(type, payload) {
         if (echo && fortunaCount(G.player) === 0) return;
         const cost = echo ? 0 : Math.max(0, 2 - (G.player.sigilDiscount || 0));
         if (G.player.mana < cost) return;
-        if (!echo && G.player.sigilUseCount >= G.player.sigilMaxUse) return;
+        if (!echo && G.player.sigilUseCount >= sigilUseLimit(G.player)) return;
         // 召喚シジルで盤面満員なら消費なしで拒否（Guest側も無消費で止まる仕様）
         if (hp.id === 'mid' && G.player.field.length >= FIELD_SLOTS) return;
         G.player.mana -= cost;
@@ -554,6 +556,7 @@ async function applyGuestAction(type, payload) {
             break;
         }
         cleanDeadUnits();
+        onSigilUsed(G.player); // フィル・ハイン（Guest側・複製も1回分）
         checkHp(G.enemy);
       });
       break;

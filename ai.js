@@ -94,7 +94,7 @@ function aiAct() {
   }
 
   // シジル発動（AI）
-  if (ai.sigilUseCount < ai.sigilMaxUse && ai.mana >= Math.max(0, 2 - (ai.sigilDiscount || 0))) {
+  if (ai.sigilUseCount < sigilUseLimit(ai) && ai.mana >= Math.max(0, 2 - (ai.sigilDiscount || 0))) {
     let hp = ai.sigil;
     let target = null;
     const allChoiceEasy = (ai.extraSigils || []).length > 0 ? aiChooseSigilUse(ai, player, 'easy') : null;
@@ -130,6 +130,7 @@ function aiAct() {
       case 'debuff': if (target && target.card) { applyDebuffToUnit(target.card, -1, 0); } addLog('AIシジル発動：衰弱','damage'); break;
     }
     cleanDeadUnits();
+    onSigilUsed(ai); // フィル・ハイン
     checkHp(player);
     aiApplyFortunaEcho(ai, player, hp);
     renderSigilResult(sigilSnap); // シジル結果をその場で再描画＋数字／フラッシュ
@@ -216,6 +217,7 @@ function aiApplyFortunaEcho(ai, player, hp) {
       case 'debuff': if (target && target.card) applyDebuffToUnit(target.card, -1, 0); addLog('AIフォルトゥナ複製：衰弱','damage'); break;
     }
     cleanDeadUnits();
+    onSigilUsed(ai); // フィル・ハイン（複製も1回分）
     checkHp(player);
   }
 }
@@ -237,7 +239,7 @@ function aiShouldUseCoin(ai) {
   }
   // シジルがコインで使えるようになる
   const sigilCost = Math.max(0, 2 - (ai.sigilDiscount || 0));
-  if (ai.sigilUseCount < ai.sigilMaxUse && sigilCost === ai.mana + 1) return true;
+  if (ai.sigilUseCount < sigilUseLimit(ai) && sigilCost === ai.mana + 1) return true;
   return false;
 }
 
@@ -468,6 +470,46 @@ function getDeclaredAITarget(card, ai, player, difficulty) {
       if (allyWorth) return {type: 'unit', card: bestAlly, isAlly: true};
       return null;
     }
+    case 'shrineBounceEasyOrNull': {
+      // c141ハイ・ブラジル（やさしい）：敵陣地を素直に戻す。なければ温存
+      const t = player.field.filter(c => c.type === '陣地')
+        .sort((a, b) => b.cost - a.cost)[0];
+      return t ? {type: 'unit', card: t} : null;
+    }
+    case 'shrineBounceOrNull': {
+      // c141ハイ・ブラジル：敵陣地を優先。敵陣地がなければ、維持費のある
+      // 自陣地（マナシールド）を戻して張り直す使い方も検討する
+      const enemyShrine = player.field.filter(c => c.type === '陣地')
+        .sort((a, b) => b.cost - a.cost)[0];
+      if (enemyShrine) return {type: 'unit', card: enemyShrine};
+      const ownUpkeep = ai.field.find(c => c.type === '陣地' &&
+        getCardEffects(c, 'sot').some(e => e.kind === 'upkeep'));
+      if (ownUpkeep && ai.hand.length < 7 && ai.mana <= 2) {
+        return {type: 'unit', card: ownUpkeep, isAlly: true};
+      }
+      return null;
+    }
+    case 'unitOrShrineBounceEasyOrNull': {
+      // c142霞の空中牢獄（やさしい）：最高ATKの敵ユニット、なければ敵陣地
+      const t = enemyUnits
+        .filter(u => !(u.keyword?.includes('障壁') && !u.shieldBroken))
+        .sort((a, b) => b.currentAtk - a.currentAtk)[0]
+        || player.field.filter(c => c.type === '陣地').sort((a, b) => b.cost - a.cost)[0];
+      return t ? {type: 'unit', card: t} : null;
+    }
+    case 'unitOrShrineBounceOrNull': {
+      // c142霞の空中牢獄：風袋の開放の評価に敵陣地の価値を加えて選ぶ
+      const unitTarget = getDeclaredAITarget(
+        {...card, effects: [{...effect, ai: {normal: 'bounceSpellOrNull'}}]},
+        ai, player, difficulty);
+      const enemyShrine = player.field.filter(c => c.type === '陣地')
+        .sort((a, b) => b.cost - a.cost)[0];
+      const shrineScore = enemyShrine ? 4 + enemyShrine.cost * 1.2 : -Infinity;
+      if (enemyShrine && (!unitTarget || shrineScore >= 8)) {
+        return {type: 'unit', card: enemyShrine};
+      }
+      return unitTarget;
+    }
     case 'transformHighestAtkOrNull': {
       // c102キルケーの薬（やさしい）：最高ATKの敵を変える
       return byHighestAtk ? {type: 'unit', card: byHighestAtk} : null;
@@ -657,6 +699,88 @@ function getAISpellTarget(card, ai, player) {
 
 // ===== NORMAL AI =====
 
+// ===== ファミリア（c143）による手札参照 =====
+// AIの場に有効なファミリアがいる場合だけ、相手手札を判断材料にする。
+// いない場合は null を返し、呼び出し側は従来の推定・盤面判断だけを使う。
+// 「次ターンに実際に使える脅威」を中心に見るため、相手の次ターンの
+// 最大マナ（通常の+1と手札の魔力の欠片を考慮）で出せるカードに限る。
+function aiRevealedHandInfo(ai, player) {
+  if (!ai || !player || typeof hasRevealHand !== 'function' || !hasRevealHand(ai)) return null;
+  const hand = player.hand || [];
+  const hasCoin = hand.some(c => c.id === 'tok_coin');
+  const nextMana = Math.min(10, (player.maxMana || 0) + 1) + (hasCoin ? 1 : 0);
+  const playable = hand.filter(c => c.id !== 'tok_coin' && effectiveCost(c, player) <= nextMana);
+  const info = {
+    hand, playable, nextMana,
+    unitCount: hand.filter(c => c.type === 'ユニット').length,
+    boardClear: null, // {card, amount, destroy} amount=999は全体破壊/バウンス級
+    faceDamage: 0, hasteDamage: 0, handFaceDamage: 0,
+    bigThreat: null, guardInHand: false, removalInHand: false,
+    lethalNext: false, incomingNext: 0,
+  };
+  const considerClear = (card, amount, destroy) => {
+    if (!info.boardClear || amount > info.boardClear.amount) {
+      info.boardClear = {card, amount, destroy: !!destroy};
+    }
+  };
+  for (const card of playable) {
+    const effects = getCardEffects(card);
+    const kw = card.keyword || '';
+    if (card.type === 'ユニット' && kw.includes('守護')) info.guardInHand = true;
+    if (card.type === 'ユニット' &&
+        (card.cost >= 7 || (card.atk || 0) >= 5 || card.aiRole === 'finisher')) {
+      if (!info.bigThreat || (card.atk || 0) > (info.bigThreat.atk || 0)) info.bigThreat = card;
+    }
+    // 速攻ユニットは次ターンにそのまま本体打点になる（条件付き速攻も含む）
+    const conditionalHaste = effects.some(e => e.kind === 'conditionalKeywords' &&
+      (e.keywords || e.keyword || '').includes('速攻') &&
+      ensureGraveyard(player).length >= (e.graveyardAtLeast || 8));
+    if (card.type === 'ユニット' && (kw.includes('速攻') || conditionalHaste)) {
+      info.hasteDamage += Math.max(0, card.atk || 0);
+    }
+    for (const e of effects) {
+      if (e.trigger !== 'play' && e.trigger !== 'battlecry') continue;
+      const target = e.target || {};
+      if (e.kind === 'destroyAll' || e.kind === 'bounceAll') considerClear(card, 999, true);
+      else if (e.kind === 'chainDamage') considerClear(card, (e.amount || 1) * (e.times || 1), false);
+      else if (e.kind === 'damage' && target.side === 'enemy' && target.zone === 'unit' &&
+               target.select === 'all' && (e.amount || 0) >= 2) {
+        considerClear(card, e.amount || 0, false);
+      } else if (e.kind === 'debuff' && target.side === 'enemy' && target.zone === 'unit' &&
+                 target.select === 'all' && (e.hp || 0) <= -1) {
+        considerClear(card, Math.abs(e.hp), false);
+      }
+      if (e.kind === 'damage' && target.side === 'enemy' &&
+          (target.zone === 'face' || target.zone === 'faceOrUnit')) {
+        info.faceDamage += e.amount || 0;
+      }
+      if (['destroy','destroyTransform','damageThenDestroy','steal','nullify','bounce'].includes(e.kind) &&
+          target.side !== 'ally' && (target.zone === 'unit' || target.zone === 'unitOrShrine')) {
+        info.removalInHand = true;
+      }
+      if (e.kind === 'damage' && target.side === 'enemy' && target.zone === 'unit' &&
+          target.select === 'choose' && (e.amount || 0) >= 4) {
+        info.removalInHand = true;
+      }
+    }
+    if (card.aiRole === 'boardClear' && !info.boardClear) considerClear(card, 2, false);
+  }
+  info.handFaceDamage = info.faceDamage + info.hasteDamage;
+  // 次ターンの本体打点：盤面ユニット＋手札の速攻/直接ダメージ。
+  // 自分に守護がいれば、隠密以外の盤面・速攻打点は本体へ通らない近似にする。
+  const aura = getAuraBonus(player);
+  const myGuard = ai.field.some(c => c.type === 'ユニット' && (c.keyword || '').includes('守護'));
+  const boardFace = player.field
+    .filter(c => c.type === 'ユニット')
+    .filter(c => !myGuard || (c.keyword || '').includes('隠密'))
+    .reduce((sum, u) => sum + Math.max(0, u.currentAtk + aura.atk), 0);
+  const hasteFace = myGuard ? 0 : info.hasteDamage;
+  info.incomingNext = boardFace + hasteFace + info.faceDamage;
+  info.lethalNext = info.incomingNext >= ai.hp;
+  return info;
+}
+
+
 // カードのシナジー価値を評価する（aiRoleベース・ID非依存）
 function aiCardValue(card, ai, player) {
   let val = card.cost; // ベースはコスト
@@ -689,9 +813,28 @@ function aiCardValue(card, ai, player) {
   // sigilSynergy（フォルトゥナ）：出したターンにシジルも使えるマナが残るなら価値上昇
   if (role === 'sigilSynergy') {
     const sigilCost = Math.max(0, 2 - (ai.sigilDiscount || 0));
-    if (ai.sigilUseCount < ai.sigilMaxUse && ai.mana - effectiveCost(card) >= sigilCost) val += 3;
+    if (ai.sigilUseCount < sigilUseLimit(ai) && ai.mana - effectiveCost(card) >= sigilCost) val += 3;
     else val += 1;
   }
+
+  // sigilBonus（オースティン）：このターン追加でシジルが撃てるマナがあるほど価値上昇。
+  // 既に上限まで使っていても上限+1で撃てる。撃てないならただの1/1
+  if (role === 'sigilBonus') {
+    const sigilCost = Math.max(0, 2 - (ai.sigilDiscount || 0));
+    const manaAfter = ai.mana - effectiveCost(card);
+    const usesLeft = sigilUseLimit(ai) + 1 - ai.sigilUseCount;
+    if (manaAfter >= sigilCost && usesLeft > 0) val += 2.5;
+    else if (ai.field.some(c => c.aiRole === 'sigilGrow')) val += 1;
+    else val -= 1;
+  }
+  // sigilGrow（フィル・ハイン）：シジルを撃てるターンに出すほど育つ
+  if (role === 'sigilGrow') {
+    const sigilCost = Math.max(0, 2 - (ai.sigilDiscount || 0));
+    if (ai.sigilUseCount < sigilUseLimit(ai) && ai.mana - effectiveCost(card) >= sigilCost) val += 2;
+    if (ai.field.some(c => c.aiRole === 'sigilSynergy')) val += 1.5;
+  }
+  // revealHand（ファミリア）：0/1の壁に加え、手札情報で後続判断が良くなる分を評価
+  if (role === 'revealHand') val += 1.5;
 
   // manaShield（マナシールド）：維持費が毎ターン1マナかかるので序盤は重い。
   // 自HPが低い・相手盤面の打点が高いほど価値上昇。2枚目は割引。
@@ -776,9 +919,10 @@ function aiCardValue(card, ai, player) {
   // 速攻：相手守護がいないときフェイス詰め補正
   if (card.keyword?.includes('速攻') && !player.field.some(c => c.keyword?.includes('守護'))) val += 1;
 
-  // trap（アラクネ）：相手の手札にユニットが多いほど価値上昇
+  // trap（アラクネ）：ファミリアで見えている場合だけ実数、見えていない場合は推定3
   if (role === 'trap') {
-    const enemyUnitCardsInHand = player.hand ? player.hand.filter(c => c.type === 'ユニット').length : 3; // 相手手札は非公開なので推定3
+    const revealedForTrap = aiRevealedHandInfo(ai, player);
+    const enemyUnitCardsInHand = revealedForTrap ? revealedForTrap.unitCount : 3;
     val += enemyUnitCardsInHand;
     // 相手フィールドにユニットが多い＝これ以上出してくる可能性大
     val += player.field.filter(c => c.type === 'ユニット').length;
@@ -987,7 +1131,7 @@ function aiCardValue(card, ai, player) {
     const sigilCost = Math.max(0, 2 - (ai.sigilDiscount || 0));
     const hasSummonSigil = (ai.sigil && ai.sigil.id === 'mid') ||
       (ai.extraSigils || []).includes('mid');
-    if (hasSummonSigil && ai.sigilUseCount < ai.sigilMaxUse &&
+    if (hasSummonSigil && ai.sigilUseCount < sigilUseLimit(ai) &&
         ai.mana - effectiveCost(card) >= sigilCost && ai.field.length < 4) enablers += 1;
     val += enablers > 0 ? Math.min(4, 1 + enablers) : -1;
   } else {
@@ -996,6 +1140,63 @@ function aiCardValue(card, ai, player) {
       !isEffectNullified(c) &&
       getCardEffects(c, 'allyEnter').some(e => e.kind === 'growOnCost')).length;
     if (growers > 0) val += enablerCount(card) * 2 * growers;
+  }
+
+  // ===== ファミリアで見えた手札への対応（ふつう／つよい共通） =====
+  const revealed = aiRevealedHandInfo(ai, player);
+  if (revealed) {
+    const myUnits = ai.field.filter(c => c.type === 'ユニット');
+    const hasMyGuard = myUnits.some(c => (c.keyword || '').includes('守護'));
+    const isGuardCard = card.type === 'ユニット' && (card.keyword || '').includes('守護');
+    const isHealCard = role === 'healSpell' || role === 'emergencyHeal' || role === 'manaShield';
+    const cardEffects = getCardEffects(card);
+    const isRemovalCard = cardEffects.some(e =>
+      (e.trigger === 'play' || e.trigger === 'battlecry') &&
+      ['destroy','destroyTransform','damageThenDestroy','steal','nullify','bounce','sleep'].includes(e.kind) &&
+      e.target && e.target.side !== 'ally' &&
+      (e.target.zone === 'unit' || e.target.zone === 'unitOrShrine')) ||
+      cardEffects.some(e => e.kind === 'damage' && e.target && e.target.side === 'enemy' &&
+        e.target.zone === 'unit' && e.target.select === 'choose' && (e.amount || 0) >= 4);
+
+    // 次ターンに全体除去が来るなら、追加展開を抑える。既に盤面が多いほど強く温存し、
+    // その全体除去で倒れるユニット、特に大型は後回しにする。障壁・死亡時効果持ちは割引を弱める。
+    if (revealed.boardClear && card.type === 'ユニット') {
+      const clearAmount = revealed.boardClear.amount;
+      const diesToClear = clearAmount >= 999 || (card.hp || 0) <= clearAmount;
+      const resilient = (card.keyword || '').includes('障壁') ||
+        getCardEffects(card, 'deathrattle').length > 0;
+      if (myUnits.length >= 3) val -= diesToClear ? 5 : 2.5;
+      else if (myUnits.length >= 2) val -= diesToClear ? 3.5 : 1.5;
+      else if (myUnits.length >= 1 && diesToClear && card.cost >= 5) val -= 2;
+      if (resilient) val += 1.5;
+      // 全体除去があっても、次ターンリーサルを止める守護は出す価値がある
+      if (isGuardCard && revealed.lethalNext) val += 4;
+    }
+    // 全体除去がないと分かれば、通常より安心して盤面を広げられる
+    if (!revealed.boardClear && card.type === 'ユニット') val += 1;
+    if (!revealed.removalInHand && card.type === 'ユニット' && card.cost >= 5) val += 1;
+
+    // 次ターンの手札込み打点で死ぬなら、守護・回復を最優先する
+    if (revealed.lethalNext) {
+      if (isGuardCard && !hasMyGuard) val += 6;
+      if (isHealCard) val += 5;
+      if (role === 'boardClear') val += 3;
+    } else if (revealed.incomingNext >= ai.hp - 3) {
+      if (isGuardCard && !hasMyGuard) val += 3;
+      if (isHealCard) val += 2.5;
+    }
+    // 大型フィニッシャーが次に出るなら、守護を用意し、除去は弱い対象へ切らず温存寄りにする
+    if (revealed.bigThreat) {
+      if (isGuardCard && !hasMyGuard) val += 3;
+      if (isRemovalCard) {
+        const bestEnemy = player.field.filter(c => c.type === 'ユニット')
+          .sort((a, b) => aiUnitValue(b, player) - aiUnitValue(a, player))[0];
+        if (!bestEnemy || aiUnitValue(bestEnemy, player) < 6) val -= 4;
+      }
+    }
+    // 相手手札に守護がなければ速攻の詰めが通りやすく、あれば除去・貫通の価値が上がる
+    if (!revealed.guardInHand && (card.keyword || '').includes('速攻')) val += 1.5;
+    if (revealed.guardInHand && (isRemovalCard || (card.keyword || '').includes('貫通'))) val += 1;
   }
 
   return val;
@@ -1051,6 +1252,16 @@ function aiNormalAttack(attacker, ai, player) {
   }
 
   const enemies = player.field.filter(c => c.type === 'ユニット');
+
+  // ファミリアで次ターンリーサルが見えているなら、顔面より打点源の処理を優先する
+  const revealed = aiRevealedHandInfo(ai, player);
+  if (revealed && revealed.lethalNext &&
+      player.hp > reducedPlayerDamage(player, attacker.currentAtk + getAuraBonus(ai).atk)) {
+    const killableThreat = enemies
+      .filter(e => e.currentHp <= attacker.currentAtk && e.currentAtk > 0)
+      .sort((a, b) => b.currentAtk - a.currentAtk)[0];
+    if (killableThreat) return { type:'unit', card: killableThreat };
+  }
 
   // 相手HPがatr以下→顔面
   if (player.hp <= reducedPlayerDamage(player, attacker.currentAtk + getAuraBonus(ai).atk)) return { type:'face' };
@@ -1125,7 +1336,7 @@ function aiActNormal(difficulty) {
   }
 
   // --- シジル ---
-  if (ai.sigilUseCount < ai.sigilMaxUse && ai.mana >= Math.max(0, 2 - (ai.sigilDiscount || 0))) {
+  if (ai.sigilUseCount < sigilUseLimit(ai) && ai.mana >= Math.max(0, 2 - (ai.sigilDiscount || 0))) {
     let hp = ai.sigil;
     let target = null;
     const hasHealBuff = ai.field.some(c => c.aiRole === 'healSynergy');
@@ -1192,6 +1403,7 @@ function aiActNormal(difficulty) {
       case 'debuff': if (target?.card) { applyDebuffToUnit(target.card, -1, 0); } addLog('AIシジル発動：衰弱','damage'); break;
     }
     cleanDeadUnits();
+    onSigilUsed(ai); // フィル・ハイン
     checkHp(player);
     aiApplyFortunaEcho(ai, player, hp);
     renderSigilResult(sigilSnap); // シジル結果をその場で再描画＋数字／フラッシュ
@@ -1306,7 +1518,7 @@ function aiHardHasFaceLethal(ai, player) {
   if (dmg <= 0) return false;
   const sigilCost = Math.max(0, 2 - (ai.sigilDiscount || 0));
   if (ai.sigil && (ai.sigil.id === 'burn' || (ai.extraSigils || []).includes('burn'))
-      && ai.sigilUseCount < ai.sigilMaxUse && ai.mana >= sigilCost) {
+      && ai.sigilUseCount < sigilUseLimit(ai) && ai.mana >= sigilCost) {
     dmg += reducedPlayerDamage(player, 1);
   }
   return dmg >= player.hp;
@@ -1330,9 +1542,15 @@ function aiHardBoardPressure(ai, player) {
   const faceAttackers = myGuard
     ? enemyUnits.filter(u => (u.keyword || '').includes('隠密')).length
     : enemyUnits.length;
-  const faceIncoming = Math.max(0, faceIncomingRaw - playerDamageReduction(ai) * faceAttackers);
+  let faceIncoming = Math.max(0, faceIncomingRaw - playerDamageReduction(ai) * faceAttackers);
+  // ファミリアで見えている手札の速攻・直接ダメージも次ターンの圧力に加える
+  const revealed = aiRevealedHandInfo(ai, player);
+  if (revealed) {
+    faceIncoming += revealed.faceDamage + (myGuard ? 0 : revealed.hasteDamage);
+  }
   const ratio = ai.hp > 0 ? faceIncoming / ai.hp : 1;
-  return {enemyCount: enemyUnits.length, incoming, faceIncoming, ratio};
+  return {enemyCount: enemyUnits.length, incoming, faceIncoming, ratio,
+    revealedLethal: !!(revealed && revealed.lethalNext)};
 }
 
 // 攻撃1回の損得評価（1手先の結果を見る）

@@ -139,6 +139,12 @@ const ALL_CARDS = [
   {id:'c138', cost:6, name:'グール', type:'ユニット', atk:3, hp:3, keyword:'速攻', trigger:'', effect:'自分の墓地2枚につき、このカードのコストが1下がる', aiRole:'', effects:[{trigger:'aura',kind:'graveyardCostReduction',per:2}]},
   {id:'c139', cost:3, name:'ネクロポリス', type:'陣地', atk:0, hp:0, keyword:'', trigger:'自ターン終了時', effect:'1/1のトークンを召喚。自分の墓地が8枚以上なら2/2、15枚以上なら3/3のトークンを召喚', aiRole:'', effects:[{trigger:'eot',kind:'summon',token:{id:'tok_c139',name:'亡者',cost:1,atk:1,hp:1,keyword:''},tokenTiers:[{graveyardAtLeast:15,atk:3,hp:3,cost:3},{graveyardAtLeast:8,atk:2,hp:2,cost:2}],log:'ネクロポリス：亡者を召喚',logClass:'important'}]},
   {id:'c140', cost:8, name:'アズラエル', type:'ユニット', atk:5, hp:5, keyword:'至高', trigger:'登場時', effect:'自分の墓地が15枚以上なら、墓地のユニット2体までを選んで場に出す', aiRole:'', effects:[{trigger:'battlecry',kind:'reviveMulti',count:2,condition:{graveyardAtLeast:15}}]},
+  {id:'c141', cost:1, name:'ハイ・ブラジル', type:'スペル', atk:0, hp:0, keyword:'', trigger:'', effect:'陣地1つを持ち主の手札に戻す', aiRole:'', effects:[{trigger:'play',kind:'bounce',target:{side:'any',zone:'shrine',select:'choose',count:1,requireCandidate:true},ai:{easy:'shrineBounceEasyOrNull',normal:'shrineBounceOrNull',hard:'shrineBounceOrNull'}}]},
+  {id:'c142', cost:5, name:'霞の空中牢獄', type:'スペル', atk:0, hp:0, keyword:'', trigger:'', effect:'ユニット1体または陣地1つを持ち主の手札に戻す', aiRole:'', effects:[{trigger:'play',kind:'bounce',target:{side:'any',zone:'unitOrShrine',select:'choose',count:1,requireCandidate:true},ai:{easy:'unitOrShrineBounceEasyOrNull',normal:'unitOrShrineBounceOrNull',hard:'unitOrShrineBounceOrNull'}}]},
+  {id:'c143', cost:1, name:'ファミリア', type:'ユニット', atk:0, hp:1, keyword:'', trigger:'', effect:'場にいる限り、相手の手札が見える', aiRole:'revealHand', effects:[{trigger:'aura',kind:'revealHand'}]},
+  {id:'c144', cost:1, name:'オースティン', type:'ユニット', atk:1, hp:1, keyword:'', trigger:'登場時', effect:'このターン、シジルを使用できる回数を1回増やす', aiRole:'sigilBonus', effects:[{trigger:'battlecry',kind:'sigilBonusUse',amount:1,log:'オースティン登場時：このターン、シジルを使用できる回数が1回増えた',logClass:'important'}]},
+  {id:'c145', cost:9, name:'ハフグファ', type:'ユニット', atk:6, hp:6, keyword:'貫通', trigger:'登場時', effect:'敵ユニット全体に2点ダメージ', aiRole:'finisher', effects:[{trigger:'battlecry',kind:'damage',amount:2,target:{side:'enemy',zone:'unit',select:'all'},log:'敵ユニット全体に2点ダメージ',logClass:'damage'}]},
+  {id:'c146', cost:3, name:'フィル・ハイン', type:'ユニット', atk:2, hp:3, keyword:'', trigger:'', effect:'自分がシジルを使用するたび、+1/+1を得る', aiRole:'sigilGrow', effects:[{trigger:'sigilUse',kind:'growOnSigil',atk:1,hp:1}]},
 ];
 
 // トークンコスト（将来バウンスで手札に戻したときの出し直しコスト）。

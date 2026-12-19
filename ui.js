@@ -970,23 +970,45 @@ function renderAll() {
   // Enemy hand (backs)
   const eh = document.getElementById('enemy-hand');
   eh.innerHTML = '';
-  for (let i = 0; i < G.enemy.hand.length; i++) {
-    const back = document.createElement('div');
-    back.className = 'enemy-card-back';
-    back.textContent = '🂠';
-    eh.appendChild(back);
+  // ファミリア：自分の場にいれば相手手札が表向き小タイルで見える。
+  // 相手の場にいれば、自分の手札が見られている印（👁）を出す
+  const revealEnemyHand = typeof hasRevealHand === 'function' && hasRevealHand(G.player);
+  const myHandSeen = typeof hasRevealHand === 'function' && hasRevealHand(G.enemy);
+  if (myHandSeen) {
+    const eye = document.createElement('div');
+    eye.className = 'hand-seen-eye';
+    eye.textContent = '👁';
+    eye.title = '相手のファミリアに手札を見られています';
+    eh.appendChild(eye);
   }
+  G.enemy.hand.forEach(card => {
+    if (revealEnemyHand) {
+      const tile = document.createElement('div');
+      tile.className = 'enemy-card-face';
+      tile.title = card.name;
+      tile.innerHTML = `<span class="ecf-cost">${card.cost}</span><span class="ecf-name"></span>`;
+      tile.querySelector('.ecf-name').textContent = card.name;
+      tile.onclick = () => showCardDetail(card, G.enemy);
+      eh.appendChild(tile);
+    } else {
+      const back = document.createElement('div');
+      back.className = 'enemy-card-back';
+      back.textContent = '🂠';
+      eh.appendChild(back);
+    }
+  });
 
   // Controls
   const hpBtn = document.getElementById('btn-sigil');
-  const sigilRemain = G.player.sigilMaxUse - G.player.sigilUseCount;
-  const sigilCountTxt = G.player.sigilMaxUse > 1 ? `残${sigilRemain}/${G.player.sigilMaxUse}` : '';
+  const sigilLimit = typeof sigilUseLimit === 'function' ? sigilUseLimit(G.player) : G.player.sigilMaxUse;
+  const sigilRemain = sigilLimit - G.player.sigilUseCount;
+  const sigilCountTxt = sigilLimit > 1 ? `残${sigilRemain}/${sigilLimit}` : '';
   const displaySigil = G.player.sigil || selectedSigil;
   const sigilLabel = (G.player.extraSigils || []).length > 0
     ? `<span style="font-size:1rem">${displaySigil.icon}</span><span>${displaySigil.name}＋</span>`
     : `<span style="font-size:1rem">${displaySigil.icon}</span><span>${displaySigil.name}</span>`;
   hpBtn.innerHTML = `${sigilLabel}${sigilCountTxt ? `<span style="font-size:0.6rem;color:var(--text2)">${sigilCountTxt}</span>` : ''}`;
-  hpBtn.className = 'ctrl-sigil' + (G.player.sigilUseCount >= G.player.sigilMaxUse || G.player.mana < getSigilCost() ? ' used' : '');
+  hpBtn.className = 'ctrl-sigil' + (G.player.sigilUseCount >= sigilLimit || G.player.mana < getSigilCost() ? ' used' : '');
   // discard中はターン終了不可
   const endBtn = document.getElementById('btn-end-turn');
   if (endBtn) endBtn.disabled = !G.isPlayerTurn || G.phase === 'discard' || G.phase === 'search' ||

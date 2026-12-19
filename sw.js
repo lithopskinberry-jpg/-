@@ -2,7 +2,7 @@
 // 開くたびに最新版を取りに行き、オフライン時はキャッシュで起動する。
 // そのため、更新のたびにキャッシュ名を上げる必要は基本的にない
 // （キャッシュの掃除をしたいときだけ上げる）。
-const CACHE_NAME = 'dcg-v12';
+const CACHE_NAME = 'dcg-v13';
 
 // ネットワーク優先にするファイル（更新がすぐ反映されてほしいもの）
 const NETWORK_FIRST = [
@@ -25,8 +25,8 @@ const ICONS = [
   './icon-180.png',
 ];
 
-// カード画像 c1〜c140（存在しないものは無視）
-const CARD_IMAGES = Array.from({length: 140}, (_, i) => `./card/c${i + 1}.jpg`);
+// カード画像 c1〜c146（存在しないものは無視）
+const CARD_IMAGES = Array.from({length: 146}, (_, i) => `./card/c${i + 1}.jpg`);
 
 // トークン画像とタイトル絵（オフラインでも欠けないように事前キャッシュ）
 const TOKEN_IMAGES = [

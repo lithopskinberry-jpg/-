@@ -169,6 +169,7 @@ function hostStartGame(setup) {
       sigil: { ...hero },
       sigilUseCount: 0,
       sigilMaxUse: 1,
+      sigilBonusUses: 0,
       sigilDiscount: 0,
       extraSigils: [],
       deckOutCount: 0,
@@ -305,6 +306,7 @@ function startTurnOnline(perspective) {
   turnPl.maxMana = Math.min(10, turnPl.maxMana + 1);
   turnPl.mana    = turnPl.maxMana;
   turnPl.sigilUseCount = 0;
+  turnPl.sigilBonusUses = 0;
 
   // 先攻1ターン目のドローなし判定
   const isFirst = G.turn === 1;
