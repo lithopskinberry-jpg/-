@@ -1053,6 +1053,7 @@ function startTurn() {
   pl.mana = pl.maxMana;
   pl.sigilUseCount = 0;
   pl.sigilBonusUses = 0; // オースティンの上限+1はそのターンだけ
+  clearSigilEcho(); // 前ターンの複製キューを持ち越さない
   document.getElementById('card-confirm-bar').classList.remove('active');
 
   // Draw（先攻1ターン目はドローなし）
@@ -1253,6 +1254,8 @@ function displayHp(card, pl) {
 // ===== PLAY CARD =====
 function playerPlayCard(handIdx) {
   if (!G.isPlayerTurn || G.gameOver) return;
+  // シジル複製の対象選択中に手札を選んだら、複製は打ち切り
+  if ((G.sigilEchoQueue || 0) > 0) clearSigilEcho();
   const card = G.player.hand[handIdx];
   if (!card) return;
 
@@ -1362,6 +1365,7 @@ function showCardConfirm(handIdx) {
 }
 
 function cancelCardSelection() {
+  clearSigilEcho(); // 複製対象選択のキャンセルでもキューを残さない
   G.selectedCard = null;
   G.phase = 'main';
   G.multiTargetStore = null;
@@ -2997,8 +3001,8 @@ function executePlayCard(pl, handIdx, target, slot) {
       reviveEffect ? {type: 'slot', slot} : target, isPlayer);
     sendToGraveyard(pl, card);
 
-    // 自スペル使用時リスナーを発火（ホムンクルス等）
-    [...pl.spellListeners].forEach(l => l.fn());
+    // 自スペル使用時リスナーを発火（マーリン・ホムンクルス等。陣地設置では発火しない）
+    [...pl.spellListeners].forEach(l => l.fn(card));
 
     // 相手スペル・陣地使用時リスナーを発火（オートマタ等）
     [...oppPl.oppSpellListeners].forEach(l => l.fn(pl));
@@ -4127,9 +4131,24 @@ function fortunaCount(pl) {
     c.aiRole === 'sigilSynergy' && c.type === 'ユニット' && !isEffectNullified(c)).length;
 }
 
+// フォルトゥナ複製の対象選択を離れたら、残りの複製は打ち切る。
+// キューが残ると useSigil が永久に弾かれてシジルが使えなくなるため、
+// 別の行動（手札選択・攻撃・ターン終了等）へ移る経路で必ず呼ぶ。
+function clearSigilEcho() {
+  G.sigilEchoQueue = 0;
+  G.pendingSigilId = null;
+  G.pendingSigilEcho = false;
+  G.sigilPlaceSelect = null;
+}
+
 function useSigil() {
   if (!G.isPlayerTurn || G.gameOver) return;
-  if ((G.sigilEchoQueue || 0) > 0) return; // 複製発動の対象選択中
+  if ((G.sigilEchoQueue || 0) > 0) {
+    // 複製発動の対象選択中なら弾く。対象選択フェーズでないのにキューが
+    // 残っている場合は打ち切り漏れなので、自己回復して通常使用に戻す
+    if (G.phase === 'hero-targeting' || G.phase === 'sigil-place-select') return;
+    clearSigilEcho();
+  }
   if (G.player.sigilUseCount >= sigilUseLimit(G.player)) return;
   const cost = getSigilCost();
   if (G.player.mana < cost) return;

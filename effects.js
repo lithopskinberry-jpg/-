@@ -52,6 +52,8 @@ function onCardEnterField(pl, bc, opts) {
     pl[listName].push({ uid, fn: (arg) => {
       const self = pl.field.find(c => c.uid === uid);
       if (!self || isEffectNullified(self)) return;
+      // スペル使用時（マーリン等）はスペルのときだけ発動（陣地設置では発動しない）
+      if (effect.trigger === 'spell' && arg && arg.type !== 'スペル') return;
       // 攻撃時・ユニット被ダメ時は「自分自身」が対象のときだけ発動
       if ((effect.trigger === 'attack' || effect.trigger === 'unitDamaged') &&
           (!arg || arg.uid !== uid)) return;
@@ -209,6 +211,7 @@ function triggerOppEndOfTurn(pl) {
 
 function endTurn() {
   if (G.gameOver) return;
+  if (typeof clearSigilEcho === 'function') clearSigilEcho(); // 複製対象選択中のターン終了でもキューを残さない
   if (G.phase === 'discard') { addLog('捨てるカードを選んでください', null); return; }
   if (G.phase === 'search') { addLog('デッキからカードを選んでください', null); return; }
   // オンラインHost: 専用処理（Guestターン開始＋snapshot push）に委譲
