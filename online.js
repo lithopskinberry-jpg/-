@@ -75,6 +75,10 @@ function waitForGuest(onJoined) {
       ref.off('value', unsub);
       onJoined(guestUid);
     }
+  }, (e) => {
+    // 権限エラー等でリスナーが取り消されても無言で止まらないよう知らせる
+    console.error('[Online] waitForGuest listener error:', e);
+    showLobbyMessage('相手の参加確認に失敗しました: ' + e.message);
   });
 }
 
@@ -119,6 +123,9 @@ function waitForBothSetup(onReady) {
       ref.off('value', unsub);
       onReady(setup);
     }
+  }, (e) => {
+    console.error('[Online] waitForBothSetup listener error:', e);
+    showLobbyMessage('相手の準備確認に失敗しました: ' + e.message);
   });
 }
 
@@ -244,9 +251,11 @@ function guestStartListeningState() {
   const db  = firebase.database();
   const ref = db.ref(`rooms/${Online.roomId}/state`);
 
-  if (Online._stateListener) {
-    ref.off('value', Online._stateListener);
+  // 前の部屋のリスナーは、前の部屋のrefで外す（新しい部屋のrefでoffしても外れない）
+  if (Online._stateListener && Online._stateRef) {
+    Online._stateRef.off('value', Online._stateListener);
   }
+  Online._stateRef = ref;
 
   Online._stateListener = ref.on('value', (snap) => {
     const data = snap.val();
@@ -255,7 +264,17 @@ function guestStartListeningState() {
     // すでに適用済みのsnapshotは無視（アクションseqとは別物）
     if (data.seq <= Online.lastSnapshotSeq) return;
 
-    guestApplySnapshot(data.snapshot);
+    try {
+      guestApplySnapshot(data.snapshot);
+    } catch (e) {
+      console.error('[Online] guestApplySnapshot failed:', e);
+      showOnlineStatus('対戦状態の反映に失敗しました: ' + e.message);
+    }
+  }, (e) => {
+    // ルールの権限エラー等でリスナーが取り消されると、ここに来る。
+    // 無言でデッキ画面のまま止まらないよう知らせる
+    console.error('[Online] state listener error:', e);
+    showOnlineStatus('対戦状態の取得に失敗しました: ' + e.message);
   });
 }
 
@@ -354,15 +373,24 @@ async function onlineReadyToStart(heroId) {
         hostStartGame(setup);
       });
     } else {
-      // Guest: リスナー開始 + 既存snapshotも即取得（Hostが先に準備完了している場合）
+      // Guest: 前の対戦の状態が残っていると、新しい対戦の初回snapshot
+      // （Host側でseqが1に戻る）が「適用済み」と判定されて無視され、
+      // デッキ画面のまま止まってしまう。開始前に必ずリセットする
+      Online.lastSnapshotSeq = 0;
+      Online.actionSeq = 0;
+      Online._awaitingFirstSnapshot = true;
+      // リスナー開始 + 既存snapshotも即取得（Hostが先に準備完了している場合）
       guestStartListeningState();
       // 既にsnapshotがある場合に備えて1回取得
       const db = firebase.database();
       db.ref(`rooms/${Online.roomId}/state`).get().then(s => {
         const data = s.val();
-        if (data && data.snapshot) {
+        if (data && data.snapshot && data.seq > Online.lastSnapshotSeq) {
           guestApplySnapshot(data.snapshot);
         }
+      }).catch(e => {
+        console.error('[Online] state get failed:', e);
+        showOnlineStatus('対戦状態の取得に失敗しました: ' + e.message);
       });
     }
   } catch (e) {
@@ -527,8 +555,10 @@ function cleanupOnline() {
   const db = firebase.database();
 
   if (Online._stateListener) {
-    db.ref(`rooms/${Online.roomId}/state`).off('value', Online._stateListener);
+    (Online._stateRef || db.ref(`rooms/${Online.roomId}/state`))
+      .off('value', Online._stateListener);
     Online._stateListener = null;
+    Online._stateRef = null;
   }
 
   if (Online._actionsListener) {
@@ -542,6 +572,7 @@ function cleanupOnline() {
   Online.lastAppliedSeq = 0;
   Online.snapshotSeq = 0;
   Online.lastSnapshotSeq = 0;
+  Online._awaitingFirstSnapshot = false;
 }
 
 

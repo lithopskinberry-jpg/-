@@ -279,7 +279,9 @@ async function hostPushSnapshot() {
 function guestApplySnapshot(snap) {
   if (!snap) return;
 
-  const isFirstSnapshot = !G || !G.onlineMode;
+  // 同じページで2戦目に入ると前戦のG.onlineModeが残るため、
+  // onlineReadyToStartで立てる _awaitingFirstSnapshot でも初回と判定する
+  const isFirstSnapshot = !!Online._awaitingFirstSnapshot || !G || !G.onlineMode;
   // c62の捨てる選択中なら、snapshotで盤面が差し替わっても選択状態を維持する
   const wasDiscarding = !isFirstSnapshot && G.phase === 'discard';
   const wasSearching = !isFirstSnapshot && G.phase === 'search';
@@ -304,6 +306,7 @@ function guestApplySnapshot(snap) {
 
   // 初回snapshot受信時 → ゲーム画面に遷移してマリガンを表示
   if (isFirstSnapshot) {
+    Online._awaitingFirstSnapshot = false;
     showScreen('game');
     G.mulliganRemain   = 3;
     G.mulliganSelected = new Set();
