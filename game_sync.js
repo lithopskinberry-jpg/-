@@ -48,7 +48,7 @@ function serializeState(G) {
   function serializePlayer(pl) {
     return {
       // プロフィール（名前・アイコンID）。Guest側で正規化して表示する
-      profile: pl.profile ? { name: pl.profile.name, iconId: pl.profile.iconId } : null,
+      profile: pl.profile ? { name: pl.profile.name ?? null, iconId: pl.profile.iconId ?? null } : null,
       hp: pl.hp,
       maxHp: pl.maxHp,
       mana: pl.mana,
@@ -75,15 +75,15 @@ function serializeState(G) {
       type: c.type,
       // トークンコストも運ぶ。古い生成経路で cost が欠けていれば表から補う
       cost: c.cost !== undefined ? c.cost
-        : (typeof TOKEN_COSTS !== 'undefined' ? TOKEN_COSTS[c.id] : undefined),
-      atk: c.atk,
-      hp: c.hp,
+        : (typeof TOKEN_COSTS !== 'undefined' ? (TOKEN_COSTS[c.id] ?? null) : null),
+      atk: c.atk ?? null,
+      hp: c.hp ?? null,
       keyword: c.keyword || '',
       trigger: c.trigger || '',
       effect: c.effect || '',
       aiRole: c.aiRole || '',
-      currentAtk: c.currentAtk !== undefined ? c.currentAtk : c.atk,
-      currentHp:  c.currentHp  !== undefined ? c.currentHp  : c.hp,
+      currentAtk: c.currentAtk !== undefined ? c.currentAtk : (c.atk ?? null),
+      currentHp:  c.currentHp  !== undefined ? c.currentHp  : (c.hp ?? null),
       sleeping: !!c.sleeping,
       sleepSkipEot: c.sleepSkipEot || 0, // バンシーの長期睡眠の残りスキップ回数
       sleepAttacked: !!c.sleepAttacked, // hasAttackedが睡眠由来か（オーラ起床で解除可）
@@ -100,7 +100,11 @@ function serializeState(G) {
         ? (c._reviveOwner === G.player ? 'player' : 'enemy') : null,
       isToken: !!(c._isToken || c.isToken ||
         (typeof c.id === 'string' && c.id.startsWith('tok_'))),
-      slot: c._slot, // 盤面5枠の位置（両画面で配置を揃える）
+      // 盤面5枠の位置（両画面で配置を揃える）。場に出ていないカードは
+      // _slot が undefined のままなので null にする。undefined を含む
+      // オブジェクトは Firebase が書き込み自体を拒否し、snapshotが
+      // 一切届かなくなってゲストがデッキ画面で止まる（Ver.2026.12.23c修正）
+      slot: Number.isInteger(c._slot) ? c._slot : null,
     };
   }
 
@@ -238,6 +242,22 @@ function deserializeState(snap) {
 }
 
 
+// Firebase Realtime Database は undefined を含む値を書き込み拒否する。
+// serializeState 側で null 化するのが本筋だが、将来項目が増えたときに
+// 同じ事故（snapshotが一切届かずゲストが止まる）を起こさないよう、
+// 送信直前にも undefined を再帰的に null へ落とす防御を入れる。
+function sanitizeForFirebase(v) {
+  if (v === undefined) return null;
+  if (Array.isArray(v)) return v.map(sanitizeForFirebase);
+  if (v && typeof v === 'object') {
+    const out = {};
+    for (const k of Object.keys(v)) out[k] = sanitizeForFirebase(v[k]);
+    return out;
+  }
+  return v;
+}
+
+
 // ========================================================
 // HOST: スナップショットをFirebaseにpush
 // ========================================================
@@ -253,12 +273,12 @@ async function hostPushSnapshot() {
 
   try {
     const db = firebase.database();
-    await db.ref(`rooms/${Online.roomId}/state`).set({
+    await db.ref(`rooms/${Online.roomId}/state`).set(sanitizeForFirebase({
       snapshot: snap,
       turn: G.turn,
       seq: Online.snapshotSeq,
       updatedAt: firebase.database.ServerValue.TIMESTAMP,
-    });
+    }));
     // 決着後は部屋データを後始末する（Guestが最終snapshotを受け取る猶予を置く）
     if (G.gameOver && !Online._cleanupScheduled) {
       Online._cleanupScheduled = true;
@@ -268,8 +288,15 @@ async function hostPushSnapshot() {
       }, 60000);
     }
   } catch (e) {
+    // ホスト画面で無言のまま進むと、ゲストだけが止まって原因が見えない。
+    // 画面上部に知らせる（成功したら消す）
     console.error('[Sync] hostPushSnapshot failed:', e);
+    if (typeof showOnlineStatus === 'function') {
+      showOnlineStatus('対戦状態の送信に失敗しました: ' + e.message);
+    }
+    return;
   }
+  if (typeof showOnlineStatus === 'function') showOnlineStatus('');
 }
 
 
@@ -375,9 +402,12 @@ async function sendAction(action) {
 
   try {
     const db = firebase.database();
-    await db.ref(`rooms/${Online.roomId}/actions/${seq}`).set(payload);
+    await db.ref(`rooms/${Online.roomId}/actions/${seq}`).set(sanitizeForFirebase(payload));
   } catch (e) {
     console.error('[Sync] sendAction failed:', e);
+    if (typeof showOnlineStatus === 'function') {
+      showOnlineStatus('操作の送信に失敗しました: ' + e.message);
+    }
   }
 }
 
